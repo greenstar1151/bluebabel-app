@@ -6,7 +6,11 @@ BlueBabel is designed around external device plugins. Each plugin would describe
 
 ## Run the desktop preview
 
-To build from source, install Rust with [rustup](https://rustup.rs/). On macOS, install the Xcode Command Line Tools. On Windows, install the Visual Studio C++ build tools and Windows SDK. On Ubuntu, install the [build dependencies listed in CI](.github/workflows/ci.yml#L27).
+To build from source, install Rust with [rustup](https://rustup.rs/).
+
+- On macOS, install the Xcode Command Line Tools.
+- On Windows, install the Visual Studio C++ build tools and Windows SDK.
+- On Linux, install your distribution’s packages for a C/C++ toolchain, `pkg-config`, and development files for Fontconfig, FreeType, Wayland, XCB, and libxkbcommon (including its X11 module).
 
 ```sh
 cargo run --locked
