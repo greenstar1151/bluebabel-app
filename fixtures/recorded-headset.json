@@ -1,0 +1,11 @@
+{
+  "name": "Bluetooth headset",
+  "batteries": [
+    {
+      "charging": false,
+      "component": "Headset",
+      "percent": 91
+    }
+  ],
+  "noise_mode": "off"
+}
