@@ -1,0 +1,18 @@
+[package]
+name = "bluebabel-ui"
+description = "Material 3 Expressive inspired components for GPUI, built on gpui-base behaviour."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bluebabel-ui-tokens.workspace = true
+gpui.workspace = true
+gpui-base.workspace = true
+
+[dev-dependencies]
+gpui = { workspace = true, features = ["test-support"] }
+# Lets window tests read the role, name and state a control reports to
+# assistive technology.
+gpui-base = { workspace = true, features = ["test-support"] }

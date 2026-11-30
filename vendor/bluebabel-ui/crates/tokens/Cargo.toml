@@ -1,0 +1,9 @@
+[package]
+name = "bluebabel-ui-tokens"
+description = "Design tokens as plain data: colour roles, shape, type and motion. No GPUI dependency."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
