@@ -5,6 +5,16 @@ edition = "2024"
 license = "Apache-2.0"
 publish = false
 
+[workspace]
+members = ["crates/*", "plugins/*"]
+exclude = ["vendor/bluebabel-ui"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+license = "Apache-2.0"
+publish = false
+
 [dependencies]
 bluebabel-ui = { path = "vendor/bluebabel-ui/crates/ui" }
 gpui-kit = { version = "=0.9.1", default-features = false }
