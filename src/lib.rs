@@ -1,4 +1,5 @@
 pub mod registry;
+pub mod session;
 mod snapshot;
 
 use std::error::Error;

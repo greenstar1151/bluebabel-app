@@ -1,10 +1,9 @@
-use std::{error::Error, fmt, ops::ControlFlow};
+use std::{error::Error, fmt, io};
 
-use bluebabel_device_contract::{
-    Battery, CloseReason, Effect, Engine, Identity, Input, Noise, Section,
-};
+use bluebabel_device_contract::{Battery, CloseReason, Engine, Identity, Noise, Section};
 
 use crate::registry::{Registry, Selection};
+use crate::session::Session;
 
 /// Discovery facts in TOML and a recording of the opened device's receive stream.
 pub struct Recording<'a> {
@@ -13,6 +12,10 @@ pub struct Recording<'a> {
 }
 
 impl Recording<'_> {
+    /// Replays the captured receive chunks and returns the last published value of each section.
+    /// Lines beginning with `#` after trimming are comments. Each other nonempty line holds
+    /// one hex-encoded chunk.
+    /// Replay discards outbound bytes and leaves scheduled timers unfired.
     pub fn replay(&self, registry: &Registry) -> Result<DeviceSnapshot, Box<dyn Error>> {
         let device = toml::from_str(self.discovery)?;
         let profile = match registry.select(&device) {
@@ -22,14 +25,54 @@ impl Recording<'_> {
                 return Err("multiple profiles match the recorded device equally well".into());
             }
         };
-        let mut engine = profile.create_engine().ok_or_else(|| {
+        let engine = profile.create_engine().ok_or_else(|| {
             format!(
                 "plugin {} has no engine for model {}",
                 profile.plugin_id(),
                 profile.model_id()
             )
         })?;
-        Ok(DeviceSnapshot::replay(engine.as_mut(), self.frames)?)
+        Ok(Self::replay_frames(engine, self.frames)?)
+    }
+
+    fn replay_frames(engine: Box<dyn Engine>, frames: &str) -> Result<DeviceSnapshot, ReplayError> {
+        let mut session = Session::open(engine);
+        let generation = session.generation();
+        Self::discard_writes(&mut session);
+
+        for (index, line) in frames.lines().enumerate() {
+            if session.close_reason().is_some() {
+                break;
+            }
+            let line = line.trim();
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let chunk = match hex::decode(line) {
+                Ok(chunk) => chunk,
+                Err(source) => {
+                    session.close(generation, CloseReason::IoError);
+                    return Err(ReplayError {
+                        line: index + 1,
+                        source,
+                    });
+                }
+            };
+            session.receive(generation, &chunk);
+            Self::discard_writes(&mut session);
+        }
+
+        Ok(session.into_snapshot())
+    }
+
+    fn discard_writes(session: &mut Session) {
+        let generation = session.generation();
+        let mut sink = io::sink();
+        while session
+            .write_to(generation, &mut sink)
+            .expect("writing to an I/O sink cannot fail")
+            != 0
+        {}
     }
 }
 
@@ -63,18 +106,6 @@ impl Error for ReplayError {
 }
 
 impl DeviceSnapshot {
-    /// Runs a fresh engine for the recorded model using only captured receive chunks.
-    /// Each nonempty line outside of `#` comments holds one hex-encoded chunk.
-    /// Outbound bytes and timers are inert during replay. The returned snapshot
-    /// holds the last published value of each section before the session closed.
-    fn replay(engine: &mut dyn Engine, frames: &str) -> Result<Self, ReplayError> {
-        let mut snapshot = Self::default();
-        let result = snapshot.replay_inputs(engine, frames);
-        let reason = result.as_ref().copied().unwrap_or(CloseReason::IoError);
-        engine.step(Input::Closed(reason));
-        result.map(|_| snapshot)
-    }
-
     pub fn noise_mode_label(&self) -> Option<&str> {
         let current = self.noise.current.as_deref()?;
         self.noise
@@ -84,49 +115,12 @@ impl DeviceSnapshot {
             .map(|option| option.label.as_str())
     }
 
-    fn replay_inputs(
-        &mut self,
-        engine: &mut dyn Engine,
-        frames: &str,
-    ) -> Result<CloseReason, ReplayError> {
-        if self.apply_effects(engine.step(Input::Opened)).is_break() {
-            return Ok(CloseReason::EngineEnd);
+    pub(crate) fn publish(&mut self, section: Section) {
+        match section {
+            Section::Identity(identity) => self.identity = identity,
+            Section::Battery(battery) => self.battery = battery,
+            Section::Noise(noise) => self.noise = noise,
         }
-
-        for (index, line) in frames.lines().enumerate() {
-            let line = line.trim();
-            if line.is_empty() || line.starts_with('#') {
-                continue;
-            }
-            let chunk = hex::decode(line).map_err(|source| ReplayError {
-                line: index + 1,
-                source,
-            })?;
-            if self
-                .apply_effects(engine.step(Input::Received(&chunk)))
-                .is_break()
-            {
-                return Ok(CloseReason::EngineEnd);
-            }
-        }
-        Ok(CloseReason::HostStop)
-    }
-
-    fn apply_effects(&mut self, effects: Vec<Effect>) -> ControlFlow<()> {
-        for effect in effects {
-            match effect {
-                Effect::Publish(Section::Identity(identity)) => self.identity = identity,
-                Effect::Publish(Section::Battery(battery)) => self.battery = battery,
-                Effect::Publish(Section::Noise(noise)) => self.noise = noise,
-                Effect::End => return ControlFlow::Break(()),
-                Effect::Send(_)
-                | Effect::Arm { .. }
-                | Effect::Cancel(_)
-                | Effect::Ready
-                | Effect::Finish { .. } => {}
-            }
-        }
-        ControlFlow::Continue(())
     }
 }
 
