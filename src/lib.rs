@@ -2,6 +2,7 @@ pub mod registry;
 mod snapshot;
 
 use std::error::Error;
+use std::io::{self, Write};
 
 use bluebabel_device_contract::Component;
 use bluebabel_ui::{ActiveTheme, Battery, BatteryRow, Space, Surface, Text, Theme};
@@ -93,7 +94,15 @@ impl Render for DeviceView {
 
 /// Opens the desktop preview with the readings produced by the matching plugin.
 pub fn run(plugins: &[Registration], recording: Recording<'_>) -> Result<(), Box<dyn Error>> {
-    let device = recording.replay(&Registry::new(plugins))?;
+    let registry = Registry::new(plugins);
+    {
+        // A closed or missing standard error stream must not stop startup.
+        let mut stderr = io::stderr().lock();
+        for diagnostic in registry.diagnostics() {
+            let _ = writeln!(stderr, "{diagnostic}");
+        }
+    }
+    let device = recording.replay(&registry)?;
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
         bluebabel_ui::init(cx.window_appearance(), cx);

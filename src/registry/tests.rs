@@ -128,6 +128,8 @@ fn ties_at_the_highest_rank_are_ambiguous_regardless_of_order() {
 #[test]
 fn duplicate_valid_ids_are_excluded_without_affecting_other_plugins() {
     let registry = Registry::new(&[EXAMPLE, EXAMPLE, GENERIC, EXAMPLE].map(selection_only));
+    assert_eq!(registry.diagnostics().len(), 1);
+    assert!(registry.diagnostics()[0].contains("Duplicate plugin ID \"example-audio\""));
     assert!(matches!(
         registry.select(&device(Some(STUDIO_PNP))),
         Selection::Matched(MatchedPlugin {
@@ -152,9 +154,32 @@ fn unsupported_manifest_does_not_register_or_disqualify_valid_ids() {
 }
 
 #[test]
+fn diagnostics_identify_invalid_registrations_without_excluding_valid_siblings() {
+    let registry = Registry::new(&[
+        selection_only("format = ]"),
+        selection_only("format = '2.0'\nnew_field = true"),
+        selection_only("format = '0.1'\nid = 'example-audio'\nversion = '1.0.0'\nmodel = []"),
+        selection_only(EXAMPLE),
+    ]);
+    let messages = registry.diagnostics();
+    assert_eq!(messages.len(), 3);
+    assert!(messages[0].contains("registration #1"));
+    assert!(messages[1].contains("unsupported manifest format \"2.0\""));
+    assert!(messages[2].contains("plugin \"example-audio\": expected at least one model"));
+    assert!(matches!(
+        registry.select(&device(None)),
+        Selection::Matched(_)
+    ));
+}
+
+#[test]
 fn malformed_manifests_fail_validation() {
     let cases = [
         EXAMPLE.replace(r#"format = "0.1""#, "format = 0.1"),
+        EXAMPLE.replace("format =", "unknown = true\nformat ="),
+        EXAMPLE.replace("source = \"usb\"", "source = \"other\""),
+        EXAMPLE.replace(", product = 0x0001", ""),
+        EXAMPLE.replace("vendor = 0x1234", "vendor = -1"),
         EXAMPLE.replace("example-audio", "example--audio"),
         EXAMPLE.replace("example-audio", &"a".repeat(65)),
         EXAMPLE.replace("studio", "Studio"),
@@ -174,10 +199,7 @@ fn malformed_manifests_fail_validation() {
         "format = \"0.1\"\nid = \"example-audio\"\nversion = \"1.2.0\"\nmodel = []".into(),
     ];
     for text in cases {
-        assert!(
-            !toml::from_str::<Manifest>(&text).is_ok_and(|manifest| manifest.is_valid()),
-            "{text}"
-        );
+        assert!(Manifest::parse(&text).is_err(), "{text}");
     }
 }
 
@@ -185,7 +207,7 @@ fn malformed_manifests_fail_validation() {
 fn semver_accepts_non_numeric_prereleases_and_large_version_components() {
     for version in ["1.2.3--.A-2+000.00", "99999999999999999999999.0.0-00a.0"] {
         let text = EXAMPLE.replace("1.2.0", version);
-        assert!(toml::from_str::<Manifest>(&text).unwrap().is_valid());
+        assert!(Manifest::parse(&text).is_ok());
     }
 }
 

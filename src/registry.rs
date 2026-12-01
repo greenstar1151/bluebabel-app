@@ -76,34 +76,53 @@ impl<'a> MatchedPlugin<'a> {
 
 pub struct Registry {
     plugins: HashMap<String, RegisteredPlugin>,
+    diagnostics: Vec<String>,
 }
 
 impl Registry {
     /// Registers supported manifests and excludes all plugins sharing a duplicate valid ID.
     pub fn new(registrations: &[Registration]) -> Self {
-        let mut candidates = HashMap::new();
-        for registration in registrations {
-            let Ok(manifest) = toml::from_str::<Manifest>(registration.manifest) else {
-                continue;
+        let mut plugins = HashMap::new();
+        let mut claimed_ids = HashSet::new();
+        let mut diagnostics = Vec::new();
+        for (index, registration) in registrations.iter().enumerate() {
+            let manifest = match Manifest::parse(registration.manifest) {
+                Ok(manifest) => manifest,
+                Err(error) => {
+                    diagnostics.push(format!(
+                        "Skipping plugin registration #{}: {error}",
+                        index + 1
+                    ));
+                    continue;
+                }
             };
-            if !manifest.is_valid() {
+            if !claimed_ids.insert(manifest.id.clone()) {
+                if plugins.remove(&manifest.id).is_some() {
+                    diagnostics.push(format!(
+                        "Duplicate plugin ID {:?}: all registrations for this ID are excluded",
+                        manifest.id
+                    ));
+                }
                 continue;
             }
-            candidates
-                .entry(manifest.id)
-                .and_modify(|candidate| *candidate = None)
-                .or_insert_with(|| {
-                    Some(RegisteredPlugin {
-                        models: manifest.models,
-                        create_engine: registration.create_engine,
-                    })
-                });
+            plugins.insert(
+                manifest.id,
+                RegisteredPlugin {
+                    models: manifest.models,
+                    create_engine: registration.create_engine,
+                },
+            );
         }
-        let plugins = candidates
-            .into_iter()
-            .filter_map(|(id, plugin)| plugin.map(|plugin| (id, plugin)))
-            .collect();
-        Self { plugins }
+        Self {
+            plugins,
+            diagnostics,
+        }
+    }
+
+    /// Rejected manifests are identified by their one-based position in the registration list.
+    /// A duplicate valid ID produces one message covering all registrations with that ID.
+    pub fn diagnostics(&self) -> &[String] {
+        &self.diagnostics
     }
 
     /// Selects the unique most specific match using the device's advertised services and PnP ID.
@@ -143,7 +162,8 @@ struct RegisteredPlugin {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Manifest {
-    format: String,
+    #[serde(rename = "format")]
+    _format: String,
     id: String,
     version: String,
     #[serde(rename = "model")]
@@ -151,7 +171,26 @@ struct Manifest {
 }
 
 impl Manifest {
-    fn is_valid(&self) -> bool {
+    fn parse(text: &str) -> Result<Self, String> {
+        #[derive(Deserialize)]
+        struct Header {
+            format: String,
+        }
+        let header: Header = toml::from_str(text).map_err(|e| e.to_string())?;
+        if header.format != "0.1" {
+            return Err(format!(
+                "unsupported manifest format {:?} (expected 0.1)",
+                header.format
+            ));
+        }
+        let manifest: Self = toml::from_str(text).map_err(|e| e.to_string())?;
+        manifest
+            .validate()
+            .map_err(|reason| format!("plugin {:?}: {reason}", manifest.id))?;
+        Ok(manifest)
+    }
+
+    fn validate(&self) -> Result<(), String> {
         static ID: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"\A[a-z][a-z0-9]*(?:-[a-z0-9]+)*\z").unwrap());
         static VERSION: LazyLock<Regex> = LazyLock::new(|| {
@@ -167,23 +206,38 @@ impl Manifest {
             Uuid::from_u128(0x0000_0000_0000_1000_8000_0080_5f9b_34fb);
 
         let valid_id = |id: &str| id.len() <= 64 && ID.is_match(id);
-        if self.format != "0.1"
-            || !valid_id(&self.id)
-            || !VERSION.is_match(&self.version)
-            || self.models.is_empty()
-        {
-            return false;
+        if !valid_id(&self.id) {
+            return Err("invalid plugin ID".into());
+        }
+        if !VERSION.is_match(&self.version) {
+            return Err(format!("invalid semantic version {:?}", self.version));
+        }
+        if self.models.is_empty() {
+            return Err("expected at least one model".into());
         }
 
         let mut model_ids = HashSet::new();
         let mut selectors = HashSet::new();
-        self.models.iter().all(|model| {
-            valid_id(&model.id)
-                && model_ids.insert(&model.id)
-                && selectors.insert((model.service_uuid, model.pnp))
-                && (model.pnp.is_some()
-                    || model.service_uuid.as_bytes()[4..] != BLUETOOTH_BASE_UUID.as_bytes()[4..])
-        })
+        for model in &self.models {
+            if !valid_id(&model.id) {
+                return Err(format!("invalid model ID {:?}", model.id));
+            }
+            if !model_ids.insert(&model.id) {
+                return Err(format!("duplicate model ID {:?}", model.id));
+            }
+            if !selectors.insert((model.service_uuid, model.pnp)) {
+                return Err(format!("model {:?} repeats a selector", model.id));
+            }
+            if model.pnp.is_none()
+                && model.service_uuid.as_bytes()[4..] == BLUETOOTH_BASE_UUID.as_bytes()[4..]
+            {
+                return Err(format!(
+                    "model {:?} requires a PnP tuple for its Bluetooth base UUID",
+                    model.id
+                ));
+            }
+        }
+        Ok(())
     }
 }
 
