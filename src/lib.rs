@@ -15,6 +15,9 @@ use gpui_kit::*;
 use registry::{Registration, Registry};
 pub use snapshot::{DeviceSnapshot, Recording};
 
+#[cfg(target_os = "macos")]
+gpui_kit::actions!(bluebabel, [Quit, CloseWindow]);
+
 struct DeviceView {
     recording: Option<DeviceSnapshot>,
     focus: FocusHandle,
@@ -172,10 +175,10 @@ impl Render for DeviceView {
         let readings = snapshot.map(|device| self.readings(device, cx));
         let theme = cx.theme();
         let palette = theme.palette();
-        div()
-            .id("device-window")
-            .track_focus(&self.focus)
-            .size_full()
+        let root = div().id("device-window").track_focus(&self.focus);
+        #[cfg(target_os = "macos")]
+        let root = root.on_action(|_: &CloseWindow, window, _| window.remove_window());
+        root.size_full()
             .overflow_y_scroll()
             .bg(palette.background)
             .text_color(palette.on_surface)
@@ -226,6 +229,18 @@ pub fn run(plugins: &[Registration], recording: Recording<'_>) -> Result<(), Box
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
         bluebabel_ui::init(cx.window_appearance(), cx);
+        #[cfg(target_os = "macos")]
+        {
+            cx.on_action(|_: &Quit, cx| cx.quit());
+            cx.bind_keys([
+                KeyBinding::new("cmd-q", Quit, None),
+                KeyBinding::new("cmd-w", CloseWindow, None),
+            ]);
+            cx.set_menus([
+                Menu::new("BlueBabel").items([MenuItem::action("Quit BlueBabel", Quit)]),
+                Menu::new("File").items([MenuItem::action("Close Window", CloseWindow)]),
+            ]);
+        }
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
