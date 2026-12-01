@@ -3,6 +3,8 @@
     windows_subsystem = "windows"
 )]
 
-fn main() {
-    bluebabel_app::run();
+mod builtins;
+
+fn main() -> Result<(), Box<dyn std::error::Error>> {
+    bluebabel_app::run(builtins::PLUGINS, builtins::RECORDING)
 }

@@ -6,7 +6,7 @@ Support for a device family comes from a plugin. A plugin’s manifest describes
 
 ## Run the desktop preview
 
-The preview displays a recorded session bundled with the app, so it runs without a headset or a Bluetooth connection.
+The preview runs without a headset or a Bluetooth connection. It matches the recorded device's service UUID and PnP ID against the built-in plugins, replays the captured bytes through the selected engine, and displays the model name, battery readings, and noise mode the engine reports.
 
 To build from source, install Rust with [rustup](https://rustup.rs/).
 

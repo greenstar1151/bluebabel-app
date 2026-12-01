@@ -4,7 +4,7 @@ use bluebabel_device_contract::{
 };
 use bluebabel_sony_mdr_v2::{SonyMdrV2, create_engine};
 
-const RECORDING: &str = include_str!("fixtures/wh-1000xm6-session.txt");
+const RECORDING: &str = include_str!("../fixtures/wh-1000xm6-session.txt");
 
 fn bytes(hex: &str) -> Vec<u8> {
     assert!(hex.is_ascii() && hex.len().is_multiple_of(2));

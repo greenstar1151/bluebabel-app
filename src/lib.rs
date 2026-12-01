@@ -1,9 +1,13 @@
 pub mod registry;
 mod snapshot;
 
+use std::error::Error;
+
+use bluebabel_device_contract::Component;
 use bluebabel_ui::{ActiveTheme, Battery, BatteryRow, Space, Surface, Text, Theme};
 use gpui_kit::*;
-use snapshot::{DeviceSnapshot, NoiseMode};
+use registry::{Registration, Registry};
+pub use snapshot::{DeviceSnapshot, Recording};
 
 struct DeviceView {
     device: DeviceSnapshot,
@@ -13,33 +17,35 @@ impl Render for DeviceView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = cx.theme();
         let palette = theme.palette();
-        let battery = if self.device.batteries.is_empty() {
+        let readings = &self.device.battery.readings;
+        let battery = if readings.is_empty() {
             Text::body("Not reported")
                 .id("battery-unavailable")
                 .muted()
                 .into_any_element()
         } else {
             BatteryRow::new()
-                .batteries(
-                    self.device
-                        .batteries
-                        .iter()
-                        .enumerate()
-                        .map(|(i, reading)| {
-                            Battery::new(("battery", i))
-                                .label(reading.component.clone())
-                                .level(reading.percent)
-                                .charging(reading.charging)
-                        }),
-                )
+                .batteries(readings.iter().map(|reading| {
+                    let label = match reading.component {
+                        Component::Headset => "Headset",
+                        Component::Left => "Left",
+                        Component::Right => "Right",
+                        Component::Case => "Case",
+                    };
+                    Battery::new(label)
+                        .label(label)
+                        .level(reading.percent)
+                        .charging(reading.charging == Some(true))
+                }))
                 .into_any_element()
         };
-        let noise_mode = self
+        let name = self
             .device
-            .noise_mode
-            .as_ref()
-            .map(NoiseMode::label)
-            .unwrap_or("Not reported");
+            .identity
+            .model_name
+            .as_deref()
+            .unwrap_or("Unknown device");
+        let noise_mode = self.device.noise_mode_label().unwrap_or("Not reported");
         div()
             .id("device-window")
             .size_full()
@@ -59,11 +65,7 @@ impl Render for DeviceView {
                             .flex()
                             .flex_col()
                             .gap(theme.space(Space::ExtraSmall))
-                            .child(
-                                Text::heading(self.device.name.clone())
-                                    .id("device-name")
-                                    .wrap(),
-                            )
+                            .child(Text::heading(name.to_owned()).id("device-name").wrap())
                             .child(Text::body("Recorded session").id("data-source").muted()),
                     )
                     .child(
@@ -82,15 +84,17 @@ impl Render for DeviceView {
                                     .justify_between()
                                     .gap(theme.space(Space::Small))
                                     .child(Text::title("Noise mode").id("noise-heading"))
-                                    .child(Text::body(noise_mode).id("noise-mode")),
+                                    .child(Text::body(noise_mode.to_owned()).id("noise-mode")),
                             ),
                     ),
             )
     }
 }
 
-pub fn run() {
-    gpui_kit::application().run(|cx| {
+/// Opens the desktop preview with the readings produced by the matching plugin.
+pub fn run(plugins: &[Registration], recording: Recording<'_>) -> Result<(), Box<dyn Error>> {
+    let device = recording.replay(&Registry::new(plugins))?;
+    gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
         bluebabel_ui::init(cx.window_appearance(), cx);
         let options = WindowOptions {
@@ -112,9 +116,7 @@ pub fn run() {
                     Theme::set_appearance(window.appearance(), cx);
                 })
                 .detach();
-                DeviceView {
-                    device: DeviceSnapshot::recorded(),
-                }
+                DeviceView { device }
             })
         })
         .expect("failed to open the BlueBabel window");
@@ -126,4 +128,5 @@ pub fn run() {
         .detach();
         cx.activate(true);
     });
+    Ok(())
 }
