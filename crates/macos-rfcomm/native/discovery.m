@@ -44,8 +44,14 @@ static BOOL readUInt16(IOBluetoothSDPServiceRecord *record, BluetoothSDPServiceA
     return YES;
 }
 
+static BOOL basebandIsUp(IOReturn status) {
+    return status == kIOReturnSuccess || status == kBluetoothHCIErrorACLConnectionAlreadyExists ||
+        status == (IOReturn)kIOBluetoothConnectionAlreadyExists;
+}
+
 @interface BBDiscovery : NSObject <IOBluetoothDeviceAsyncCallbacks> {
     NSData *_queryAddress;
+    BOOL _awaitingBaseband;
     void *_context;
     BBService _service;
     BBPnP _pnp;
@@ -103,17 +109,52 @@ static NSMutableDictionary<NSData *, BBDiscovery *> *pendingQueries;
         }
         _queryAddress = key;
         pendingQueries[key] = self;
-        IOReturn status = [device performSDPQuery:self];
+        if ([device isConnected]) {
+            [self startSDP:device];
+            return;
+        }
+
+        // Establish baseband separately so SDP completion does not depend on an implicit connection.
+        _awaitingBaseband = YES;
+        IOReturn status = [device openConnection:self];
         if (status != kIOReturnSuccess) {
+            [self finishBaseband:device status:status];
+        }
+    }
+}
+
+- (void)startSDP:(IOBluetoothDevice *)device {
+    IOReturn status = [device performSDPQuery:self];
+    if (status != kIOReturnSuccess) {
+        [self removePendingQuery];
+        [self finish:device status:status];
+    }
+}
+
+- (void)finishBaseband:(IOBluetoothDevice *)device status:(IOReturn)status {
+    @synchronized (self) {
+        if (!_awaitingBaseband) {
+            return;
+        }
+        _awaitingBaseband = NO;
+        if (_done != NULL && basebandIsUp(status)) {
+            [self startSDP:device];
+        } else {
             [self removePendingQuery];
             [self finish:device status:status];
         }
     }
 }
 
+- (void)connectionComplete:(IOBluetoothDevice *)device status:(IOReturn)status {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        [self finishBaseband:device status:status];
+    });
+}
+
 - (void)sdpQueryComplete:(IOBluetoothDevice *)device status:(IOReturn)status {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self->_queryAddress != nil) {
+        if (self->_queryAddress != nil && !self->_awaitingBaseband) {
             [self removePendingQuery];
             [self finish:device status:status];
         }
@@ -125,7 +166,6 @@ static NSMutableDictionary<NSData *, BBDiscovery *> *pendingQueries;
     _queryAddress = nil;
 }
 
-- (void)connectionComplete:(IOBluetoothDevice *)device status:(IOReturn)status {}
 - (void)remoteNameRequestComplete:(IOBluetoothDevice *)device status:(IOReturn)status {}
 
 - (void)finish:(IOBluetoothDevice *)device status:(IOReturn)status {
