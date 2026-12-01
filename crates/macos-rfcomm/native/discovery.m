@@ -1,0 +1,214 @@
+#import <Foundation/Foundation.h>
+#import <IOBluetooth/IOBluetooth.h>
+#import <dispatch/dispatch.h>
+#include <stdint.h>
+
+typedef void (*BBPairedItem)(void *, const char *, const char *);
+typedef void (*BBService)(void *, const uint8_t *, uint8_t);
+typedef void (*BBPnP)(void *, uint16_t, uint16_t, uint16_t);
+typedef void (*BBDiscoveryDone)(void *, int32_t);
+
+int32_t bb_paired(void *context, BBPairedItem item) {
+    if (item == NULL) {
+        return kIOReturnBadArgument;
+    }
+
+    @autoreleasepool {
+        NSMutableSet<NSString *> *seen = [NSMutableSet set];
+        for (IOBluetoothDevice *device in [IOBluetoothDevice pairedDevices]) {
+            if (![device isPaired]) {
+                continue;
+            }
+            NSString *address = device.addressString.uppercaseString;
+            if (address.length == 0 || [seen containsObject:address]) {
+                continue;
+            }
+            [seen addObject:address];
+            item(context, address.UTF8String, device.name.UTF8String);
+        }
+    }
+    return kIOReturnSuccess;
+}
+
+static BOOL readUInt16(IOBluetoothSDPServiceRecord *record, BluetoothSDPServiceAttributeID attribute,
+                       uint16_t *value) {
+    IOBluetoothSDPDataElement *element = [record getAttributeDataElement:attribute];
+    if ([element getTypeDescriptor] != kBluetoothSDPDataElementTypeUnsignedInt || [element getSize] != 2) {
+        return NO;
+    }
+    NSNumber *number = [element getNumberValue];
+    if (number == nil) {
+        return NO;
+    }
+    *value = number.unsignedShortValue;
+    return YES;
+}
+
+@interface BBDiscovery : NSObject <IOBluetoothDeviceAsyncCallbacks> {
+    NSData *_queryAddress;
+    void *_context;
+    BBService _service;
+    BBPnP _pnp;
+    BBDiscoveryDone _done;
+}
+
+- (instancetype)initWithContext:(void *)context service:(BBService)service pnp:(BBPnP)pnp done:(BBDiscoveryDone)done;
+- (void)start:(BluetoothDeviceAddress)address;
+- (void)cancel;
+@end
+
+// The main queue keeps each delegate alive until IOBluetooth reports completion, even after token release.
+static NSMutableDictionary<NSData *, BBDiscovery *> *pendingQueries;
+
+@implementation BBDiscovery
+
+- (instancetype)initWithContext:(void *)context service:(BBService)service pnp:(BBPnP)pnp done:(BBDiscoveryDone)done {
+    self = [super init];
+    if (self) {
+        _context = context;
+        _service = service;
+        _pnp = pnp;
+        _done = done;
+    }
+    return self;
+}
+
+- (void)cancel {
+    @synchronized (self) {
+        _context = NULL;
+        _service = NULL;
+        _pnp = NULL;
+        _done = NULL;
+    }
+}
+
+- (void)start:(BluetoothDeviceAddress)address {
+    @synchronized (self) {
+        if (_done == NULL) {
+            return;
+        }
+        NSData *key = [NSData dataWithBytes:address.data length:sizeof(address.data)];
+        if (pendingQueries[key] != nil) {
+            [self finish:nil status:kIOReturnBusy];
+            return;
+        }
+        IOBluetoothDevice *device = [IOBluetoothDevice deviceWithAddress:&address];
+        if (![device isPaired]) {
+            [self finish:device status:kIOReturnNotFound];
+            return;
+        }
+
+        if (pendingQueries == nil) {
+            pendingQueries = [NSMutableDictionary dictionary];
+        }
+        _queryAddress = key;
+        pendingQueries[key] = self;
+        IOReturn status = [device performSDPQuery:self];
+        if (status != kIOReturnSuccess) {
+            [self removePendingQuery];
+            [self finish:device status:status];
+        }
+    }
+}
+
+- (void)sdpQueryComplete:(IOBluetoothDevice *)device status:(IOReturn)status {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_queryAddress != nil) {
+            [self removePendingQuery];
+            [self finish:device status:status];
+        }
+    });
+}
+
+- (void)removePendingQuery {
+    [pendingQueries removeObjectForKey:_queryAddress];
+    _queryAddress = nil;
+}
+
+- (void)connectionComplete:(IOBluetoothDevice *)device status:(IOReturn)status {}
+- (void)remoteNameRequestComplete:(IOBluetoothDevice *)device status:(IOReturn)status {}
+
+- (void)finish:(IOBluetoothDevice *)device status:(IOReturn)status {
+    @synchronized (self) {
+        if (_done != NULL && status == kIOReturnSuccess) {
+            [self emitRecords:device.services];
+        }
+        if (_done != NULL) {
+            BBDiscoveryDone done = _done;
+            void *context = _context;
+            [self cancel];
+            done(context, status);
+        }
+    }
+}
+
+- (void)emitRecords:(NSArray<IOBluetoothSDPServiceRecord *> *)records {
+    IOBluetoothSDPUUID *pnpClass = [IOBluetoothSDPUUID uuid16:kBluetoothSDPUUID16ServiceClassPnPInformation];
+    uint16_t pnpSource = 0, pnpVendor = 0, pnpProduct = 0;
+    BOOL pnpFound = NO;
+    BOOL pnpAmbiguous = NO;
+
+    for (IOBluetoothSDPServiceRecord *record in records) {
+        IOBluetoothSDPDataElement *classes = [record getAttributeDataElement:kBluetoothSDPAttributeIdentifierServiceClassIDList];
+        BluetoothRFCOMMChannelID channel = 0;
+        BOOL hasChannel = [record getRFCOMMChannelID:&channel] == kIOReturnSuccess && channel >= 1 && channel <= 30;
+        BOOL isPnp = NO;
+        for (IOBluetoothSDPDataElement *entry in [classes getArrayValue]) {
+            IOBluetoothSDPUUID *uuid = [entry getUUIDValue];
+            isPnp |= [uuid isEqualToUUID:pnpClass];
+            if (_service != NULL && hasChannel) {
+                IOBluetoothSDPUUID *fullUUID = [uuid getUUIDWithLength:16];
+                if (fullUUID.length == 16) {
+                    _service(_context, fullUUID.bytes, channel);
+                }
+            }
+        }
+        if (isPnp) {
+            uint16_t source, vendor, product;
+            if (!readUInt16(record, kBluetoothSDPAttributeDeviceIdentifierVendorIDSource, &source) ||
+                !readUInt16(record, kBluetoothSDPAttributeDeviceIdentifierVendorID, &vendor) ||
+                !readUInt16(record, kBluetoothSDPAttributeDeviceIdentifierProductID, &product) ||
+                (pnpFound && (source != pnpSource || vendor != pnpVendor || product != pnpProduct))) {
+                pnpAmbiguous = YES;
+            } else {
+                pnpFound = YES;
+                pnpSource = source;
+                pnpVendor = vendor;
+                pnpProduct = product;
+            }
+        }
+    }
+
+    if (_pnp != NULL && pnpFound && !pnpAmbiguous) {
+        _pnp(_context, pnpSource, pnpVendor, pnpProduct);
+    }
+}
+
+@end
+
+void *bb_discover(const char *address, void *context, BBService service, BBPnP pnp, BBDiscoveryDone done) {
+    if (address == NULL || done == NULL) {
+        return NULL;
+    }
+
+    @autoreleasepool {
+        NSString *raw = [NSString stringWithUTF8String:address];
+        NSString *normalized = [raw stringByReplacingOccurrencesOfString:@":" withString:@"-"];
+        BluetoothDeviceAddress target = {0};
+        if (normalized == nil || IOBluetoothNSStringToDeviceAddress(normalized, &target) != kIOReturnSuccess) {
+            return NULL;
+        }
+
+        BBDiscovery *request = [[BBDiscovery alloc] initWithContext:context service:service pnp:pnp done:done];
+        void *token = (__bridge_retained void *)request;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [request start:target];
+        });
+        return token;
+    }
+}
+
+void bb_discovery_release(void *token) {
+    BBDiscovery *request = (__bridge_transfer BBDiscovery *)token;
+    [request cancel];
+}
