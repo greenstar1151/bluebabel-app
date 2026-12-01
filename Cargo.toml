@@ -25,3 +25,9 @@ regex = "1"
 serde = { version = "1", features = ["derive"] }
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 uuid = { version = "1", features = ["serde"] }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+async-channel = "2"
+bluebabel-macos-rfcomm = { path = "crates/macos-rfcomm" }
+futures-lite = "2"
+objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSBundle", "NSString"] }
