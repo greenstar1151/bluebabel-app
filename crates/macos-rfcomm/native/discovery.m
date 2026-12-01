@@ -33,11 +33,12 @@ int32_t bb_paired(void *context, BBPairedItem item) {
 static BOOL readUInt16(IOBluetoothSDPServiceRecord *record, BluetoothSDPServiceAttributeID attribute,
                        uint16_t *value) {
     IOBluetoothSDPDataElement *element = [record getAttributeDataElement:attribute];
-    if ([element getTypeDescriptor] != kBluetoothSDPDataElementTypeUnsignedInt || [element getSize] != 2) {
+    if ([element getTypeDescriptor] != kBluetoothSDPDataElementTypeUnsignedInt) {
         return NO;
     }
     NSNumber *number = [element getNumberValue];
-    if (number == nil) {
+    // The framework can expose a 16-bit Device ID field as a wider unsigned number.
+    if (number == nil || number.unsignedLongLongValue > UINT16_MAX) {
         return NO;
     }
     *value = number.unsignedShortValue;
@@ -193,7 +194,9 @@ static NSMutableDictionary<NSData *, BBDiscovery *> *pendingQueries;
         BluetoothRFCOMMChannelID channel = 0;
         BOOL hasChannel = [record getRFCOMMChannelID:&channel] == kIOReturnSuccess && channel >= 1 && channel <= 30;
         BOOL isPnp = NO;
-        for (IOBluetoothSDPDataElement *entry in [classes getArrayValue]) {
+        // IOBluetooth also exposes a single service class directly as a UUID.
+        NSArray *entries = [classes getUUIDValue] ? @[classes] : [classes getArrayValue];
+        for (IOBluetoothSDPDataElement *entry in entries) {
             IOBluetoothSDPUUID *uuid = [entry getUUIDValue];
             isPnp |= [uuid isEqualToUUID:pnpClass];
             if (_service != NULL && hasChannel) {

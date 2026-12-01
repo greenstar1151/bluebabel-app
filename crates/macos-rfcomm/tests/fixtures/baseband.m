@@ -3,6 +3,7 @@
 #import <dispatch/dispatch.h>
 #import <objc/runtime.h>
 #include <assert.h>
+#include <string.h>
 
 extern void *bb_discover(const char *, void *, void (*)(void *, const uint8_t *, uint8_t),
                          void (*)(void *, uint16_t, uint16_t, uint16_t), void (*)(void *, int32_t));
@@ -13,12 +14,12 @@ extern void bb_discovery_release(void *);
 @property(nonatomic) IOReturn openStatus;
 @property(nonatomic) unsigned opens;
 @property(nonatomic) unsigned queries;
+@property(nonatomic, strong) NSArray<IOBluetoothSDPServiceRecord *> *services;
 @end
 
 @implementation TestDevice
 - (BOOL)isPaired { return YES; }
 - (BOOL)isConnected { return NO; }
-- (NSArray *)services { return @[]; }
 - (IOReturn)openConnection:(id)delegate {
     self.delegate = delegate;
     self.opens++;
@@ -51,6 +52,11 @@ static void drainMainQueue(void) {
 typedef struct {
     unsigned completions;
     IOReturn status;
+    unsigned serviceReports;
+    uint8_t uuid[16];
+    uint8_t channel;
+    unsigned pnpReports;
+    uint16_t source, vendor, product;
 } Result;
 
 static void done(void *context, int32_t status) {
@@ -59,13 +65,29 @@ static void done(void *context, int32_t status) {
     result->status = status;
 }
 
+static void service(void *context, const uint8_t *uuid, uint8_t channel) {
+    Result *result = context;
+    result->serviceReports++;
+    memcpy(result->uuid, uuid, sizeof(result->uuid));
+    result->channel = channel;
+}
+
+static void pnp(void *context, uint16_t source, uint16_t vendor, uint16_t product) {
+    Result *result = context;
+    result->pnpReports++;
+    result->source = source;
+    result->vendor = vendor;
+    result->product = product;
+}
+
 typedef enum { OpenSuccess, Cancelled, ImmediateError, CallbackError } Scenario;
 
-static void checkDiscovery(Scenario scenario) {
+static Result checkDiscovery(Scenario scenario, NSArray<IOBluetoothSDPServiceRecord *> *records) {
     device = [TestDevice new];
+    device.services = records;
     device.openStatus = scenario == ImmediateError ? kIOReturnOffline : kIOReturnSuccess;
     Result result = {0};
-    void *token = bb_discover("02-00-00-00-00-01", &result, NULL, NULL, done);
+    void *token = bb_discover("02-00-00-00-00-01", &result, service, pnp, done);
     assert(token && !device.opens && !device.queries && !result.completions);
     drainMainQueue();
     assert(device.opens == 1 && !device.queries);
@@ -73,7 +95,7 @@ static void checkDiscovery(Scenario scenario) {
     if (scenario == ImmediateError) {
         assert(result.completions == 1 && result.status == kIOReturnOffline);
         bb_discovery_release(token);
-        return;
+        return result;
     }
     assert(!result.completions);
     if (scenario == Cancelled) {
@@ -99,6 +121,52 @@ static void checkDiscovery(Scenario scenario) {
     if (token) {
         bb_discovery_release(token);
     }
+    return result;
+}
+
+static NSDictionary *numberElement(BluetoothSDPDataElementTypeDescriptor type, unsigned size,
+                                   uint32_t value) {
+    return @{ @"DataElementType": @(type), @"DataElementSize": @(size), @"DataElementValue": @(value) };
+}
+
+static void checkSingletonService(const uint8_t *bytes, size_t length, const uint8_t expected[16]) {
+    NSData *uuid = [NSData dataWithBytes:bytes length:length];
+    IOBluetoothSDPUUID *rfcomm = [IOBluetoothSDPUUID uuid16:kBluetoothSDPUUID16RFCOMM];
+    NSDictionary *channel = numberElement(kBluetoothSDPDataElementTypeUnsignedInt, 1, 7);
+    IOBluetoothSDPDataElement *classes = [IOBluetoothSDPDataElement withElementValue:uuid];
+    IOBluetoothSDPDataElement *protocols =
+        [IOBluetoothSDPDataElement withElementValue:@[@[rfcomm, channel]]];
+    assert([classes getArrayValue] == nil && [classes getUUIDValue].length == length);
+    IOBluetoothSDPServiceRecord *record = [IOBluetoothSDPServiceRecord withServiceDictionary:@{
+        @(kBluetoothSDPAttributeIdentifierServiceClassIDList): classes,
+        @(kBluetoothSDPAttributeIdentifierProtocolDescriptorList): protocols,
+    } device:nil];
+    Result result = checkDiscovery(OpenSuccess, @[record]);
+    assert(result.serviceReports == 1 && result.channel == 7);
+    assert(memcmp(result.uuid, expected, sizeof(result.uuid)) == 0);
+    assert(result.pnpReports == 0);
+}
+
+static void checkPnpRecord(BluetoothSDPDataElementTypeDescriptor vendorType, uint32_t vendorId,
+                           BOOL shouldReport) {
+    IOBluetoothSDPUUID *pnpClass = [IOBluetoothSDPUUID uuid16:kBluetoothSDPUUID16ServiceClassPnPInformation];
+    IOBluetoothSDPDataElement *vendor =
+        [IOBluetoothSDPDataElement withElementValue:numberElement(vendorType, 4, vendorId)];
+    IOBluetoothSDPServiceRecord *record = [IOBluetoothSDPServiceRecord withServiceDictionary:@{
+        @(kBluetoothSDPAttributeIdentifierServiceClassIDList):
+            [IOBluetoothSDPDataElement withElementValue:@[pnpClass]],
+        @(kBluetoothSDPAttributeDeviceIdentifierVendorIDSource):
+            [IOBluetoothSDPDataElement withElementValue:@2],
+        @(kBluetoothSDPAttributeDeviceIdentifierVendorID): vendor,
+        @(kBluetoothSDPAttributeDeviceIdentifierProductID):
+            [IOBluetoothSDPDataElement withElementValue:@0x3456],
+    } device:nil];
+    assert([vendor getTypeDescriptor] == vendorType && [vendor getSize] == 4);
+    Result result = checkDiscovery(OpenSuccess, @[record]);
+    assert(result.pnpReports == (unsigned)shouldReport);
+    if (shouldReport) {
+        assert(result.source == 2 && result.vendor == vendorId && result.product == 0x3456);
+    }
 }
 
 int main(void) {
@@ -107,9 +175,20 @@ int main(void) {
                                             @selector(deviceWithAddress:));
         assert(lookup);
         method_setImplementation(lookup, (IMP)deviceForAddress);
-        checkDiscovery(OpenSuccess);
-        checkDiscovery(Cancelled);
-        checkDiscovery(ImmediateError);
-        checkDiscovery(CallbackError);
+        checkDiscovery(OpenSuccess, nil);
+        checkDiscovery(Cancelled, nil);
+        checkDiscovery(ImmediateError, nil);
+        checkDiscovery(CallbackError, nil);
+
+        const uint8_t uuid32[] = {0x45, 0x22, 0x01, 0x11};
+        const uint8_t expanded[] = {0x45, 0x22, 0x01, 0x11, 0x00, 0x00, 0x10, 0x00,
+                                    0x80, 0x00, 0x00, 0x80, 0x5f, 0x9b, 0x34, 0xfb};
+        const uint8_t uuid128[] = {0x21, 0xf6, 0x3c, 0x0a, 0x63, 0x3c, 0x4d, 0x15,
+                                   0x86, 0x7b, 0x37, 0x69, 0x43, 0x60, 0x19, 0xc5};
+        checkSingletonService(uuid32, sizeof(uuid32), expanded);
+        checkSingletonService(uuid128, sizeof(uuid128), uuid128);
+        checkPnpRecord(kBluetoothSDPDataElementTypeUnsignedInt, UINT16_MAX, YES);
+        checkPnpRecord(kBluetoothSDPDataElementTypeUnsignedInt, UINT16_MAX + 1u, NO);
+        checkPnpRecord(kBluetoothSDPDataElementTypeSignedInt, 0x1234, NO);
     }
 }
