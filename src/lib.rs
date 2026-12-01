@@ -93,7 +93,11 @@ impl Render for DeviceView {
 
 /// Opens the desktop preview with the readings produced by the matching plugin.
 pub fn run(plugins: &[Registration], recording: Recording<'_>) -> Result<(), Box<dyn Error>> {
-    let device = recording.replay(&Registry::new(plugins))?;
+    let registry = Registry::new(plugins);
+    for diagnostic in registry.diagnostics() {
+        eprintln!("{diagnostic}");
+    }
+    let device = recording.replay(&registry)?;
     gpui_kit::application().run(move |cx| {
         gpui_kit::init(cx);
         bluebabel_ui::init(cx.window_appearance(), cx);
