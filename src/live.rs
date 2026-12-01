@@ -470,7 +470,7 @@ mod tests {
 
     use super::*;
 
-    const SERVICE: Uuid = Uuid::from_u128(0x956c7b26_d49a_4ba8_b03f_b17d393cb6e2);
+    const SERVICE: Uuid = Uuid::from_u128(0x234d4b93_033e_4d3c_a8d9_cfc629f688e1);
     const MANIFEST: &str = r#"
 format = "0.1"
 id = "test-audio"
@@ -478,7 +478,7 @@ version = "0.1.0"
 
 [[model]]
 id = "usb-device"
-service_uuid = "956c7b26-d49a-4ba8-b03f-b17d393cb6e2"
+service_uuid = "234d4b93-033e-4d3c-a8d9-cfc629f688e1"
 pnp = { source = "usb", vendor = 0x1234, product = 0x5678 }
 "#;
 
