@@ -1,0 +1,64 @@
+# Session contract
+
+A generation is the lifetime of one open connection. The host owns transport, scheduling and the user-visible state. The engine owns framing, the device handshake, capability discovery and interpretation of replies. The interface below names logical operations. A binding may use equivalent language-native types.
+
+## Running an engine
+
+The host constructs the engine with the selected model ID and delivers `Opened` first. Each input runs to completion and returns a finite, ordered list of effects. The host applies that list in order before delivering another input. User callbacks cannot re-enter the engine while a step or its effects are being processed. Engine execution must depend only on the model ID, prior engine state and ordered inputs. Time, transport and user actions enter through inputs. This makes the same session replayable without a device.
+
+| Host input | Meaning |
+| --- | --- |
+| `Opened` | Start the handshake for this connection. |
+| `Received(bytes)` | Next nonempty run of bytes from the RFCOMM stream. A frame can span reads, and a read can contain several frames. |
+| `TimerFired(key)` | The current one-shot timer for this key fired. |
+| `SetMode(request, option, timeout_ms)` | The host accepted a request for a selectable option. The host measures the positive deadline interval from dispatch with a monotonic clock. |
+| `Expired(request)` | The host's deadline elapsed while this request was pending. Cancel its retry timers and retire the write. The engine must issue no further settings writes for this request. |
+| `Closed(reason)` | Final input. The host has already stopped I/O and settled pending work. Its reason is `disconnected`, `io_error`, `engine_end` or `host_stop`. |
+
+| Engine effect | Host action |
+| --- | --- |
+| `Send(bytes)` | Queue nonempty bytes in effect order. Drain the stream in order, handling partial writes. An I/O failure ends the generation. |
+| `Arm(key, delay_ms)`, `Cancel(key)` | Set or replace a one-shot timer, or remove it. An absent key can be cancelled. A replaced or cancelled arm must never fire, including a callback already queued for dispatch. |
+| `Ready` | Mark the handshake complete. Further `Ready` effects have no effect. The host may now accept requests for available features. |
+| `Publish(section, value)` | Replace the complete identity, battery or noise section as defined below. Observations apply both before and after `Ready`. |
+| `Finish(request, outcome)` | Settle a pending request according to the confirmation rules below. |
+| `End` | Close the generation with `engine_end`. End must be the final effect of the step. |
+
+Request IDs are opaque host-issued values unique within a generation. Timer keys are engine-local nonempty strings. An engine timer runs from the moment the host applies `Arm`, on the same monotonic clock used for request deadlines. Both timer intervals and request budgets are positive integer milliseconds up to 4,294,967,295. The host serializes device inputs, timer callbacks and request deadlines in dispatch order. If a report and a deadline race, the first dispatched input governs the outcome. A cancelled timer's callback must be checked again at dispatch.
+
+On close the host cancels timers, discards queued sends, completes any pending request as `interrupted`, and marks the last published readings stale. The engine returns no effects from `Closed` and the host destroys it. Later callbacks from that generation have no effect. A reconnect creates a fresh engine with unknown capabilities. The UI may retain the previous readings as stale history until each section is replaced. A stale reading cannot authorize a write.
+
+## Published state
+
+Each section starts unknown. An omitted optional value means unknown. Each publication replaces the whole section, including its lists. A plugin reporting one changed earbud must include the other readings it still knows. The host can then distinguish a removed component from one whose battery happens to be empty.
+
+| Section | Fields and rules |
+| --- | --- |
+| `identity` | Optional nonempty text fields `model_name` and `firmware` as identified by the engine. An OS display name can be presented separately. |
+| `battery` | `availability` and a list of readings. Each reading has a unique component ID (`headset`, `left`, `right` or `case`), optional integer `percent` from 0 to 100 inclusive, and optional boolean `charging`. Zero and false are valid observations. |
+| `noise` | `availability`, an ordered list of options, and an optional `current` option ID. Each option has a unique `id`, a nonempty display `label`, a boolean `selectable`, and an optional semantic `tag` (`off`, `cancelling`, `ambient` or `adaptive`). |
+
+Availability is `unknown` before discovery, `unsupported` when the engine establishes that the device lacks the feature, or `available` when support is known. An unknown or unsupported feature has an empty list and no current value. An available feature may still be waiting for its first reading.
+
+The noise option ID follows the model ID syntax and is stable for the same setting within a model profile. Two options can share a tag or label. A known `current` must name a reported option, which may itself be read-only. A mode command always addresses the option ID. The engine derives the observed mode from device evidence. A pending intent cannot supply the observed mode.
+
+## Changing a noise mode
+
+The host checks each request in order. A closed or unready session returns `not_ready`. An unavailable noise feature or an absent or unselectable option returns `unavailable`. Otherwise, an outstanding request returns `busy`. These are immediate results to the caller. The host delivers no input to the engine for them. For an accepted request it assigns an ID, marks it pending, starts the deadline and dispatches `SetMode`. The last reported `current` remains visible separately from the pending target. An eligible request for the observed mode still goes to the engine for fresh evidence. A `Publish` that removes the pending option updates the observation. Only `Finish`, expiry or close settles the request.
+
+An expired request can still change the device. While the stream remains open, any bytes already queued by `Send` drain in order, even if the host has since settled the request. Dropping part of a frame would corrupt subsequent traffic.
+
+When a protocol writes several settings in one message, the engine must merge the requested change into a valid device report from this generation and preserve the other fields. If the engine cannot obtain a valid base, it must withhold the settings write. A successful send or a delivery acknowledgment alone cannot confirm a mode change.
+
+| Terminal result | Who produces it and when |
+| --- | --- |
+| `confirmed` | Engine. A device report attributable to this request shows the target. Publish the observed noise state before finishing. A reported mode can arrive before a delivery acknowledgment. |
+| `different` | Engine. An attributable final response or readback establishes another mode. Publish that value before finishing. |
+| `refused` | Engine. The device explicitly rejected the change. |
+| `unavailable` | Engine. The option became unusable, or the engine cannot safely construct the command. |
+| `unconfirmed` | Host. The deadline elapsed with the request pending. Mark it settled, dispatch `Expired` and apply its effects, then notify the caller and allow another request. |
+| `interrupted` | Host. The connection ended with the request still pending. |
+
+An attributable report is a protocol-defined response to the change, or a fresh device observation the engine can associate with the change by sequence or protocol ordering. If the device can report its mode but leaves that association ambiguous, the engine may query the mode again. Without attributable evidence the request remains unconfirmed at its deadline.
+
+Settling a request releases its slot and disarms its deadline. The host emits one terminal result per accepted request and ignores `Finish` or a queued deadline callback for a settled ID or an earlier generation. Later device reports still update observations in an open session, including changes made using physical controls. A late reply to an expired request cannot confirm a subsequent request solely because the target value matches.

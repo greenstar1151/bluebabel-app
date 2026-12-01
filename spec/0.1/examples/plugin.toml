@@ -1,0 +1,12 @@
+format = "0.1"
+id = "example-audio"
+version = "1.2.0"
+
+[[model]]
+id = "family"
+service_uuid = "3dc1457e-80ba-4383-a3ae-7ec2ac8646ed"
+
+[[model]]
+id = "studio"
+service_uuid = "3dc1457e-80ba-4383-a3ae-7ec2ac8646ed"
+pnp = { source = "usb", vendor = 0x1234, product = 0x0001 }
