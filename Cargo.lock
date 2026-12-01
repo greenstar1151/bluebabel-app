@@ -619,6 +619,13 @@ name = "bluebabel-device-contract"
 version = "0.1.0"
 
 [[package]]
+name = "bluebabel-sony-mdr-v2"
+version = "0.1.0"
+dependencies = [
+ "bluebabel-device-contract",
+]
+
+[[package]]
 name = "bluebabel-ui"
 version = "0.0.0"
 dependencies = [

@@ -1,0 +1,10 @@
+[package]
+name = "bluebabel-sony-mdr-v2"
+version = "0.1.0"
+description = "Sony MDR V2 device plugin for BlueBabel"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bluebabel-device-contract = { path = "../../crates/device-contract" }
