@@ -180,31 +180,48 @@ fn assert_pending(effects: &[Effect]) {
 
 #[test]
 fn recorded_ambient_notification_and_off_readback_settle_as_different() {
-    // Start the recorded exchange at its last settings report before the write.
+    // The GET was a later manual refresh. Replay its reply against the automatic GET.
+    assert_conflicting_mode_reports(
+        "ambient",
+        "3e0c0000000009671901000100140000ab3c",
+        "3e0c0000000009681901010100140000ad3c",
+        "3e010100000000023c3e0c0100000009691901010100140000af3c",
+    );
+}
+
+#[test]
+fn recorded_cancelling_notification_and_immediate_off_readback_settle_as_different() {
+    // The driver issued the GET as soon as it received the SET acknowledgment.
+    assert_conflicting_mode_reports(
+        "cancelling",
+        "3e0c0000000009671901000000140000aa3c",
+        "3e0c0000000009681901010000140000ac3c",
+        "3e010100000000023c3e0c0100000009691901010000140000ae3c",
+    );
+}
+
+fn assert_conflicting_mode_reports(
+    target: &str,
+    off_report: &str,
+    expected_set: &str,
+    ack_and_notification: &str,
+) {
+    // The exchange starts at the last settings report before the write.
     let (mut engine, _) = replay(&recorded_frames());
-    let off_report = "3e0c0000000009671901000100140000ab3c";
     let before = receive(&mut engine, off_report);
     assert_eq!(noise(&before).unwrap().current.as_deref(), Some("off"));
 
-    let write = set_mode(&mut engine, 7, "ambient");
-    assert_eq!(
-        sent(&write),
-        [bytes("3e0c0000000009681901010100140000ad3c")]
-    );
+    let write = set_mode(&mut engine, 7, target);
+    assert_eq!(sent(&write), [bytes(expected_set)]);
     assert_pending(&write);
 
-    // The headset delivered the SET acknowledgment and ambient notification in one read.
-    let update = receive(
-        &mut engine,
-        "3e010100000000023c3e0c0100000009691901010100140000af3c",
-    );
+    let update = receive(&mut engine, ack_and_notification);
     assert_eq!(sent(&update), [bytes(READBACK), bytes(ACK_ZERO)]);
-    assert_eq!(noise(&update).unwrap().current.as_deref(), Some("ambient"));
+    assert_eq!(noise(&update).unwrap().current.as_deref(), Some(target));
     assert_pending(&update);
 
-    // The capture's GET was a later manual refresh. Replay its reply bytes in order,
-    // without modeling that delay, against the driver's automatic GET.
     let ack = receive(&mut engine, ACK_ZERO);
+    assert!(sent(&ack).is_empty());
     assert_pending(&ack);
     let reply = receive(&mut engine, off_report);
     assert_eq!(sent(&reply), [bytes(ACK_ONE)]);
