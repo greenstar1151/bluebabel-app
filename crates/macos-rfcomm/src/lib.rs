@@ -56,6 +56,8 @@ pub enum Error {
     InvalidChannel,
     Unavailable,
     Platform(i32),
+    ConnectDevice(i32),
+    ReadServices(i32),
     Closed,
     WouldBlock,
 }
@@ -68,6 +70,18 @@ impl fmt::Display for Error {
             Self::InvalidChannel => f.write_str("expected one usable RFCOMM channel"),
             Self::Unavailable => f.write_str("Bluetooth device or service unavailable"),
             Self::Platform(code) => write!(f, "Bluetooth operation failed ({code:#010x})"),
+            Self::ConnectDevice(code) => {
+                write!(
+                    f,
+                    "Could not connect to the Bluetooth device ({code:#010x})"
+                )
+            }
+            Self::ReadServices(code) => {
+                write!(
+                    f,
+                    "Could not read the device’s Bluetooth services ({code:#010x})"
+                )
+            }
             Self::Closed => f.write_str("Bluetooth operation has ended"),
             Self::WouldBlock => f.write_str("RFCOMM channel is busy"),
         }

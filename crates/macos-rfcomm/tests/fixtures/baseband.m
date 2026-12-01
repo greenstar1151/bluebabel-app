@@ -5,13 +5,12 @@
 #include <assert.h>
 #include <string.h>
 
-extern void *bb_discover(const char *, void *, void (*)(void *, const uint8_t *, uint8_t),
-                         void (*)(void *, uint16_t, uint16_t, uint16_t), void (*)(void *, int32_t));
-extern void bb_discovery_release(void *);
+#include "../../native/discovery.h"
 
 @interface TestDevice : NSObject
 @property(nonatomic, weak) id<IOBluetoothDeviceAsyncCallbacks> delegate;
 @property(nonatomic) IOReturn openStatus;
+@property(nonatomic) IOReturn queryStatus;
 @property(nonatomic) unsigned opens;
 @property(nonatomic) unsigned queries;
 @property(nonatomic, strong) NSArray<IOBluetoothSDPServiceRecord *> *services;
@@ -28,7 +27,7 @@ extern void bb_discovery_release(void *);
 - (IOReturn)performSDPQuery:(id)delegate {
     assert(delegate == self.delegate);
     self.queries++;
-    return kIOReturnSuccess;
+    return self.queryStatus;
 }
 @end
 
@@ -51,6 +50,7 @@ static void drainMainQueue(void) {
 
 typedef struct {
     unsigned completions;
+    int stage;
     IOReturn status;
     unsigned serviceReports;
     uint8_t uuid[16];
@@ -59,9 +59,10 @@ typedef struct {
     uint16_t source, vendor, product;
 } Result;
 
-static void done(void *context, int32_t status) {
+static void done(void *context, int stage, int32_t status) {
     Result *result = context;
     result->completions++;
+    result->stage = stage;
     result->status = status;
 }
 
@@ -80,20 +81,29 @@ static void pnp(void *context, uint16_t source, uint16_t vendor, uint16_t produc
     result->product = product;
 }
 
-typedef enum { OpenSuccess, Cancelled, ImmediateError, CallbackError } Scenario;
+typedef enum {
+    OpenSuccess,
+    Cancelled,
+    BasebandStartError,
+    BasebandCallbackError,
+    SDPStartError,
+    SDPCallbackError,
+} Scenario;
 
 static Result checkDiscovery(Scenario scenario, NSArray<IOBluetoothSDPServiceRecord *> *records) {
     device = [TestDevice new];
     device.services = records;
-    device.openStatus = scenario == ImmediateError ? kIOReturnOffline : kIOReturnSuccess;
+    const IOReturn failure = 0x0a;
+    device.openStatus = scenario == BasebandStartError ? failure : kIOReturnSuccess;
+    device.queryStatus = scenario == SDPStartError ? failure : kIOReturnSuccess;
     Result result = {0};
     void *token = bb_discover("02-00-00-00-00-01", &result, service, pnp, done);
     assert(token && !device.opens && !device.queries && !result.completions);
     drainMainQueue();
     assert(device.opens == 1 && !device.queries);
 
-    if (scenario == ImmediateError) {
-        assert(result.completions == 1 && result.status == kIOReturnOffline);
+    if (scenario == BasebandStartError) {
+        assert(result.completions == 1 && result.stage == BBDiscoveryBaseband && result.status == failure);
         bb_discovery_release(token);
         return result;
     }
@@ -104,19 +114,25 @@ static Result checkDiscovery(Scenario scenario, NSArray<IOBluetoothSDPServiceRec
     }
     assert(device.delegate);
     IOBluetoothDevice *bluetoothDevice = (IOBluetoothDevice *)device;
-    IOReturn status = scenario == CallbackError ? kIOReturnNoDevice : kIOReturnSuccess;
+    IOReturn status = scenario == BasebandCallbackError ? failure : kIOReturnSuccess;
     [device.delegate connectionComplete:bluetoothDevice status:status];
     drainMainQueue();
 
-    if (scenario == OpenSuccess) {
-        assert(device.queries == 1 && !result.completions);
-        [device.delegate sdpQueryComplete:bluetoothDevice status:kIOReturnSuccess];
-        drainMainQueue();
-        assert(result.completions == 1 && result.status == kIOReturnSuccess);
-    } else {
+    if (scenario == Cancelled || scenario == BasebandCallbackError) {
         assert(!device.queries);
         assert(scenario == Cancelled ? !result.completions
-                                     : result.completions == 1 && result.status == status);
+                                     : result.completions == 1 && result.stage == BBDiscoveryBaseband
+                                                                && result.status == failure);
+    } else {
+        assert(device.queries == 1);
+        if (scenario != SDPStartError) {
+            assert(!result.completions);
+            IOReturn queryStatus = scenario == SDPCallbackError ? failure : kIOReturnSuccess;
+            [device.delegate sdpQueryComplete:bluetoothDevice status:queryStatus];
+            drainMainQueue();
+        }
+        assert(result.completions == 1 && result.stage == BBDiscoverySDP);
+        assert(result.status == (scenario == OpenSuccess ? kIOReturnSuccess : failure));
     }
     if (token) {
         bb_discovery_release(token);
@@ -177,8 +193,10 @@ int main(void) {
         method_setImplementation(lookup, (IMP)deviceForAddress);
         checkDiscovery(OpenSuccess, nil);
         checkDiscovery(Cancelled, nil);
-        checkDiscovery(ImmediateError, nil);
-        checkDiscovery(CallbackError, nil);
+        checkDiscovery(BasebandStartError, nil);
+        checkDiscovery(BasebandCallbackError, nil);
+        checkDiscovery(SDPStartError, nil);
+        checkDiscovery(SDPCallbackError, nil);
 
         const uint8_t uuid32[] = {0x45, 0x22, 0x01, 0x11};
         const uint8_t expanded[] = {0x45, 0x22, 0x01, 0x11, 0x00, 0x00, 0x10, 0x00,

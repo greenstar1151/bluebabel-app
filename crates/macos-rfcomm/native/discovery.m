@@ -1,12 +1,9 @@
 #import <Foundation/Foundation.h>
 #import <IOBluetooth/IOBluetooth.h>
 #import <dispatch/dispatch.h>
-#include <stdint.h>
+#include "discovery.h"
 
 typedef void (*BBPairedItem)(void *, const char *, const char *);
-typedef void (*BBService)(void *, const uint8_t *, uint8_t);
-typedef void (*BBPnP)(void *, uint16_t, uint16_t, uint16_t);
-typedef void (*BBDiscoveryDone)(void *, int32_t);
 
 int32_t bb_paired(void *context, BBPairedItem item) {
     if (item == NULL) {
@@ -96,12 +93,12 @@ static NSMutableDictionary<NSData *, BBDiscovery *> *pendingQueries;
         }
         NSData *key = [NSData dataWithBytes:address.data length:sizeof(address.data)];
         if (pendingQueries[key] != nil) {
-            [self finish:nil status:kIOReturnBusy];
+            [self finish:nil stage:BBDiscoveryDeviceLookup status:kIOReturnBusy];
             return;
         }
         IOBluetoothDevice *device = [IOBluetoothDevice deviceWithAddress:&address];
         if (![device isPaired]) {
-            [self finish:device status:kIOReturnNotFound];
+            [self finish:device stage:BBDiscoveryDeviceLookup status:kIOReturnNotFound];
             return;
         }
 
@@ -128,7 +125,7 @@ static NSMutableDictionary<NSData *, BBDiscovery *> *pendingQueries;
     IOReturn status = [device performSDPQuery:self];
     if (status != kIOReturnSuccess) {
         [self removePendingQuery];
-        [self finish:device status:status];
+        [self finish:device stage:BBDiscoverySDP status:status];
     }
 }
 
@@ -142,7 +139,7 @@ static NSMutableDictionary<NSData *, BBDiscovery *> *pendingQueries;
             [self startSDP:device];
         } else {
             [self removePendingQuery];
-            [self finish:device status:status];
+            [self finish:device stage:BBDiscoveryBaseband status:status];
         }
     }
 }
@@ -157,7 +154,7 @@ static NSMutableDictionary<NSData *, BBDiscovery *> *pendingQueries;
     dispatch_async(dispatch_get_main_queue(), ^{
         if (self->_queryAddress != nil && !self->_awaitingBaseband) {
             [self removePendingQuery];
-            [self finish:device status:status];
+            [self finish:device stage:BBDiscoverySDP status:status];
         }
     });
 }
@@ -169,7 +166,7 @@ static NSMutableDictionary<NSData *, BBDiscovery *> *pendingQueries;
 
 - (void)remoteNameRequestComplete:(IOBluetoothDevice *)device status:(IOReturn)status {}
 
-- (void)finish:(IOBluetoothDevice *)device status:(IOReturn)status {
+- (void)finish:(IOBluetoothDevice *)device stage:(int)stage status:(IOReturn)status {
     @synchronized (self) {
         if (_done != NULL && status == kIOReturnSuccess) {
             [self emitRecords:device.services];
@@ -178,7 +175,7 @@ static NSMutableDictionary<NSData *, BBDiscovery *> *pendingQueries;
             BBDiscoveryDone done = _done;
             void *context = _context;
             [self cancel];
-            done(context, status);
+            done(context, stage, status);
         }
     }
 }

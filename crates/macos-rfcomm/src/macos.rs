@@ -21,7 +21,7 @@ unsafe extern "C" {
         context: *mut c_void,
         service: unsafe extern "C" fn(*mut c_void, *const [u8; 16], u8),
         pnp: unsafe extern "C" fn(*mut c_void, u16, u16, u16),
-        done: unsafe extern "C" fn(*mut c_void, i32),
+        done: unsafe extern "C" fn(*mut c_void, c_int, i32),
     ) -> *mut c_void;
     fn bb_discovery_release(handle: *mut c_void);
     fn bb_channel_open(
@@ -160,12 +160,17 @@ unsafe extern "C" fn discovery_pnp(context: *mut c_void, source: u16, vendor: u1
     callbacks.records.borrow_mut().pnp = Some((source, vendor, product));
 }
 
-unsafe extern "C" fn discovery_done(context: *mut c_void, status: i32) {
+// Discovery stages defined in native/discovery.h.
+const DISCOVERY_BASEBAND: c_int = 1;
+const DISCOVERY_SDP: c_int = 2;
+
+unsafe extern "C" fn discovery_done(context: *mut c_void, stage: c_int, status: i32) {
     let callbacks = unsafe { &*context.cast::<DiscoveryCallbacks>() };
-    let result = if status == 0 {
-        Ok(callbacks.records.take())
-    } else {
-        Err(Error::Platform(status))
+    let result = match (stage, status) {
+        (_, 0) => Ok(callbacks.records.take()),
+        (DISCOVERY_BASEBAND, _) => Err(Error::ConnectDevice(status)),
+        (DISCOVERY_SDP, _) => Err(Error::ReadServices(status)),
+        _ => Err(Error::Platform(status)),
     };
     let _ = callbacks.result.send(result);
     let activity = callbacks.activity.clone();
@@ -396,7 +401,7 @@ mod tests {
         }
         assert_eq!(results.try_recv(), Err(TryRecvError::Empty));
         assert_eq!(activity.try_recv(), Err(async_channel::TryRecvError::Empty));
-        unsafe { discovery_done(context, 0) };
+        unsafe { discovery_done(context, DISCOVERY_SDP, 0) };
         assert_eq!(activity.try_recv(), Ok(()));
         assert_eq!(
             results.try_recv(),
@@ -405,6 +410,42 @@ mod tests {
                 pnp: Some((1, 0x1234, 0x5678)),
             }))
         );
+    }
+
+    #[test]
+    fn discovery_errors_identify_the_step_and_preserve_the_native_code() {
+        let (send, results) = mpsc::channel();
+        let (signal, activity) = async_channel::bounded(1);
+        let callbacks = DiscoveryCallbacks {
+            records: RefCell::default(),
+            result: send,
+            activity: signal,
+        };
+        let context = ptr::from_ref(&callbacks).cast_mut().cast();
+
+        for (stage, expected, message) in [
+            (
+                DISCOVERY_BASEBAND,
+                Error::ConnectDevice(0x0a),
+                "Could not connect to the Bluetooth device (0x0000000a)",
+            ),
+            (
+                DISCOVERY_SDP,
+                Error::ReadServices(0x0a),
+                "Could not read the device’s Bluetooth services (0x0000000a)",
+            ),
+            (
+                0,
+                Error::Platform(0x0a),
+                "Bluetooth operation failed (0x0000000a)",
+            ),
+        ] {
+            unsafe { discovery_done(context, stage, 0x0a) };
+            assert_eq!(activity.try_recv(), Ok(()));
+            let error = results.try_recv().unwrap().unwrap_err();
+            assert_eq!(error, expected);
+            assert_eq!(error.to_string(), message);
+        }
     }
 
     #[test]
