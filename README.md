@@ -15,3 +15,7 @@ To build from source, install Rust with [rustup](https://rustup.rs/).
 ```sh
 cargo run --locked
 ```
+
+## License
+
+Licensed under [Apache-2.0](LICENSE).
