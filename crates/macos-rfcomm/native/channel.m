@@ -177,14 +177,12 @@ static IOBluetoothDevice *pairedDeviceForAddress(NSString *address) {
     [activeChannels addObject:key];
     self.reservation = key;
 
-    IOBluetoothRFCOMMChannel * __autoreleasing opened = nil;
-    IOReturn status = [device openRFCOMMChannelAsync:&opened withChannelID:channelID delegate:nil];
-    if (status != kIOReturnSuccess || !opened) {
+    IOBluetoothRFCOMMChannel *channel = nil;
+    IOReturn status = [device openRFCOMMChannelAsync:&channel withChannelID:channelID delegate:nil];
+    if (status != kIOReturnSuccess || !channel) {
         [self completeOpen:(status == kIOReturnSuccess ? kIOReturnError : status)];
         return;
     }
-    // IOBluetooth transfers ownership through its channel out parameter.
-    IOBluetoothRFCOMMChannel *channel = (__bridge_transfer IOBluetoothRFCOMMChannel *)(__bridge void *)opened;
 
     // Opening waits for an incoming data listener. Passing nil lets us check whether
     // the framework returned an existing channel before installing our delegate.

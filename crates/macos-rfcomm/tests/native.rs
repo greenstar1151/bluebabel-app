@@ -4,10 +4,19 @@ use std::process::Command;
 
 #[test]
 fn disconnected_discovery_waits_for_baseband() {
+    run_fixture("native/discovery.m", "tests/fixtures/baseband.m");
+}
+
+#[test]
+fn reconnect_preserves_framework_channel_ownership() {
+    run_fixture("native/channel.m", "tests/fixtures/reconnect.m");
+}
+
+fn run_fixture(source: &str, test: &str) {
     let temp = tempfile::tempdir().expect("create native test directory");
-    let fixture = temp.path().join("baseband");
+    let fixture = temp.path().join("test");
     check(
-        "compile discovery fixture",
+        "compile native fixture",
         Command::new("xcrun")
             .current_dir(env!("CARGO_MANIFEST_DIR"))
             .args([
@@ -16,8 +25,8 @@ fn disconnected_discovery_waits_for_baseband() {
                 "clang",
                 "-fobjc-arc",
                 "-fblocks",
-                "native/discovery.m",
-                "tests/fixtures/baseband.m",
+                source,
+                test,
                 "-framework",
                 "Foundation",
                 "-framework",
@@ -28,7 +37,7 @@ fn disconnected_discovery_waits_for_baseband() {
             ])
             .arg(&fixture),
     );
-    check("run discovery fixture", &mut Command::new(fixture));
+    check(test, &mut Command::new(fixture));
 }
 
 fn check(step: &str, command: &mut Command) {
