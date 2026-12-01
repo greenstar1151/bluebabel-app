@@ -608,10 +608,14 @@ dependencies = [
 name = "bluebabel-app"
 version = "0.1.0"
 dependencies = [
+ "bluebabel-device-contract",
  "bluebabel-ui",
  "gpui-kit",
+ "regex",
  "serde",
  "serde_json",
+ "toml 0.8.23",
+ "uuid",
 ]
 
 [[package]]

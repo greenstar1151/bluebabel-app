@@ -1,3 +1,4 @@
+pub mod registry;
 mod snapshot;
 
 use bluebabel_ui::{ActiveTheme, Battery, BatteryRow, Space, Surface, Text, Theme};
