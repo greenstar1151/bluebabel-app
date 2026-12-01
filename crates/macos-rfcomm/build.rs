@@ -3,7 +3,11 @@ fn main() {
         return;
     }
 
-    for file in ["native/channel.m", "native/discovery.m"] {
+    for file in [
+        "native/channel.m",
+        "native/discovery.h",
+        "native/discovery.m",
+    ] {
         println!("cargo:rerun-if-changed={file}");
     }
     cc::Build::new()
