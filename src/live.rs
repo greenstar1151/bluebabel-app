@@ -137,15 +137,23 @@ impl Live {
     }
 
     pub fn snapshot(&self) -> Option<&DeviceSnapshot> {
-        if let State::Connected { session, .. } = &self.state {
-            return Some(session.snapshot());
-        }
+        self.current_snapshot().or_else(|| self.cached_snapshot())
+    }
+
+    fn current_snapshot(&self) -> Option<&DeviceSnapshot> {
+        let State::Connected { session, .. } = &self.state else {
+            return None;
+        };
+        session.published_snapshot()
+    }
+
+    fn cached_snapshot(&self) -> Option<&DeviceSnapshot> {
         let (address, snapshot) = self.stale_snapshot.as_ref()?;
         (address == &self.device.as_ref()?.address).then_some(snapshot)
     }
 
     pub fn snapshot_is_stale(&self) -> bool {
-        !matches!(self.state, State::Connected { .. }) && self.snapshot().is_some()
+        self.current_snapshot().is_none() && self.cached_snapshot().is_some()
     }
 
     pub fn connection_outcome(&self) -> Option<&ConnectionOutcome> {
@@ -414,11 +422,17 @@ impl Live {
             };
             session.close(session.generation(), reason);
             drop(channel);
-            let device = self.device.as_ref().expect("device for session");
-            self.stale_snapshot = Some((device.address.clone(), session.into_snapshot()));
+            self.remember_session(*session);
         }
         self.collect_mode_outcome();
         self.connection_outcome = Some(outcome);
+    }
+
+    fn remember_session(&mut self, session: Session) {
+        if session.published_snapshot().is_some() {
+            let device = self.device.as_ref().expect("device for session");
+            self.stale_snapshot = Some((device.address.clone(), session.into_snapshot()));
+        }
     }
 }
 
@@ -466,6 +480,9 @@ fn select_profile<'a>(
 #[cfg(test)]
 mod tests {
     use crate::registry::Registration;
+    use bluebabel_device_contract::{
+        Availability, Battery, BatteryReading, Component, Effect, Engine, Input, Section,
+    };
     use uuid::Uuid;
 
     use super::*;
@@ -520,5 +537,53 @@ pnp = { source = "usb", vendor = 0x1234, product = 0x5678 }
         live.disconnect();
         assert!(!live.drive(current, Trigger::Timer));
         assert!(live.connection_outcome().is_none());
+    }
+
+    #[test]
+    fn closing_before_a_publication_preserves_the_same_devices_last_readings() {
+        struct OpeningEffects(Vec<Effect>);
+
+        impl Engine for OpeningEffects {
+            fn step(&mut self, input: Input<'_>) -> Vec<Effect> {
+                if input == Input::Opened {
+                    std::mem::take(&mut self.0)
+                } else {
+                    Vec::new()
+                }
+            }
+        }
+
+        let session = |effects| Session::open(Box::new(OpeningEffects(effects)));
+        let mut live = Live::new(Registry::new(&[]));
+        live.device = Some(PairedDevice {
+            name: "Headset".into(),
+            address: "first".into(),
+        });
+        let reading = BatteryReading {
+            component: Component::Headset,
+            percent: Some(71),
+            charging: Some(false),
+        };
+        live.remember_session(session(vec![Effect::Publish(Section::Battery(Battery {
+            availability: Availability::Available,
+            readings: vec![reading],
+        }))]));
+        let mut unpublished = session(vec![]);
+        unpublished.close(unpublished.generation(), CloseReason::HostStop);
+        live.remember_session(unpublished);
+        assert!(live.snapshot_is_stale());
+        assert_eq!(live.snapshot().unwrap().battery.readings, [reading]);
+
+        live.device.as_mut().unwrap().address = "second".into();
+        assert!(live.snapshot().is_none());
+        assert!(!live.snapshot_is_stale());
+        live.device.as_mut().unwrap().address = "first".into();
+
+        let explicitly_unknown =
+            session(vec![Effect::Publish(Section::Battery(Battery::default()))]);
+        assert!(!explicitly_unknown.is_ready());
+        assert!(explicitly_unknown.published_snapshot().is_some());
+        live.remember_session(explicitly_unknown);
+        assert_eq!(live.snapshot().unwrap().battery, Battery::default());
     }
 }

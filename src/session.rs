@@ -61,6 +61,7 @@ pub struct Session {
     clock: Box<dyn Fn() -> Instant + Send>,
     sequence: u64,
     snapshot: DeviceSnapshot,
+    has_publications: bool,
     ready: bool,
     closed: Option<CloseReason>,
     outgoing: VecDeque<Vec<u8>>,
@@ -85,6 +86,7 @@ impl Session {
             clock: Box::new(clock),
             sequence: 0,
             snapshot: DeviceSnapshot::default(),
+            has_publications: false,
             ready: false,
             closed: None,
             outgoing: VecDeque::new(),
@@ -111,6 +113,11 @@ impl Session {
     /// The latest complete sections. After close these are the generation's last known readings.
     pub fn snapshot(&self) -> &DeviceSnapshot {
         &self.snapshot
+    }
+
+    /// Returns the snapshot once the engine has published at least one section.
+    pub fn published_snapshot(&self) -> Option<&DeviceSnapshot> {
+        self.has_publications.then_some(&self.snapshot)
     }
 
     pub fn into_snapshot(mut self) -> DeviceSnapshot {
@@ -264,7 +271,10 @@ impl Session {
                     self.timers.remove(&key);
                 }
                 Effect::Ready => self.ready = true,
-                Effect::Publish(section) => self.snapshot.publish(section),
+                Effect::Publish(section) => {
+                    self.snapshot.publish(section);
+                    self.has_publications = true;
+                }
                 Effect::Finish { request, outcome } => {
                     if let Some(p) = self.pending.take_if(|p| p.id == request) {
                         completed = Some((p.result, RequestOutcome::Engine(outcome)));
