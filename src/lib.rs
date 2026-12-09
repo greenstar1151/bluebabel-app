@@ -32,6 +32,34 @@ struct DeviceView {
 }
 
 impl DeviceView {
+    fn new(
+        recording: Option<DeviceSnapshot>,
+        #[cfg(target_os = "macos")] live: Option<live::Live>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Self {
+        cx.observe_window_appearance(window, |_, window, cx| {
+            Theme::set_appearance(window.appearance(), cx);
+        })
+        .detach();
+        cx.on_focus_lost(window, |view, window, cx| view.focus.focus(window, cx))
+            .detach();
+        let focus = cx.focus_handle();
+        focus.focus(window, cx);
+        DeviceView {
+            recording,
+            focus,
+            #[cfg(target_os = "macos")]
+            live,
+            #[cfg(target_os = "macos")]
+            paired: None,
+            #[cfg(target_os = "macos")]
+            selected_address: None,
+            #[cfg(target_os = "macos")]
+            wait_task: None,
+        }
+    }
+
     fn snapshot(&self) -> Option<&DeviceSnapshot> {
         #[cfg(target_os = "macos")]
         if let Some(live) = &self.live {
@@ -230,17 +258,7 @@ pub fn run(plugins: &[Registration], recording: Recording<'_>) -> Result<(), Box
         gpui_kit::init(cx);
         bluebabel_ui::init(cx.window_appearance(), cx);
         #[cfg(target_os = "macos")]
-        {
-            cx.on_action(|_: &Quit, cx| cx.quit());
-            cx.bind_keys([
-                KeyBinding::new("cmd-q", Quit, None),
-                KeyBinding::new("cmd-w", CloseWindow, None),
-            ]);
-            cx.set_menus([
-                Menu::new("BlueBabel").items([MenuItem::action("Quit BlueBabel", Quit)]),
-                Menu::new("File").items([MenuItem::action("Close Window", CloseWindow)]),
-            ]);
-        }
+        register_window_commands(cx);
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
@@ -256,24 +274,13 @@ pub fn run(plugins: &[Registration], recording: Recording<'_>) -> Result<(), Box
         };
         gpui_kit::open_window(options, cx, |window, cx| {
             cx.new(|cx| {
-                cx.observe_window_appearance(window, |_, window, cx| {
-                    Theme::set_appearance(window.appearance(), cx);
-                })
-                .detach();
-                let focus = cx.focus_handle();
-                focus.focus(window, cx);
-                DeviceView {
+                DeviceView::new(
                     recording,
-                    focus,
                     #[cfg(target_os = "macos")]
-                    live: bundled.then(|| live::Live::new(registry)),
-                    #[cfg(target_os = "macos")]
-                    paired: None,
-                    #[cfg(target_os = "macos")]
-                    selected_address: None,
-                    #[cfg(target_os = "macos")]
-                    wait_task: None,
-                }
+                    bundled.then(|| live::Live::new(registry)),
+                    window,
+                    cx,
+                )
             })
         })
         .expect("failed to open the BlueBabel window");
@@ -287,3 +294,19 @@ pub fn run(plugins: &[Registration], recording: Recording<'_>) -> Result<(), Box
     });
     Ok(())
 }
+
+#[cfg(target_os = "macos")]
+fn register_window_commands(cx: &mut App) {
+    cx.on_action(|_: &Quit, cx| cx.quit());
+    cx.bind_keys([
+        KeyBinding::new("cmd-q", Quit, None),
+        KeyBinding::new("cmd-w", CloseWindow, None),
+    ]);
+    cx.set_menus([
+        Menu::new("BlueBabel").items([MenuItem::action("Quit BlueBabel", Quit)]),
+        Menu::new("File").items([MenuItem::action("Close Window", CloseWindow)]),
+    ]);
+}
+
+#[cfg(all(target_os = "macos", test))]
+mod window_tests;
