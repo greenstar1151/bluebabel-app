@@ -429,10 +429,21 @@ impl Live {
     }
 
     fn remember_session(&mut self, session: Session) {
-        if session.published_snapshot().is_some() {
-            let device = self.device.as_ref().expect("device for session");
-            self.stale_snapshot = Some((device.address.clone(), session.into_snapshot()));
+        if session.published_snapshot().is_none() {
+            return;
         }
+        let address = &self.device.as_ref().expect("device for session").address;
+        if self
+            .stale_snapshot
+            .as_ref()
+            .is_some_and(|(cached_address, _)| cached_address != address)
+        {
+            self.stale_snapshot = None;
+        }
+        let (_, history) = self
+            .stale_snapshot
+            .get_or_insert_with(|| (address.clone(), DeviceSnapshot::default()));
+        session.merge_publications(history);
     }
 }
 
@@ -481,7 +492,8 @@ fn select_profile<'a>(
 mod tests {
     use crate::registry::Registration;
     use bluebabel_device_contract::{
-        Availability, Battery, BatteryReading, Component, Effect, Engine, Input, Section,
+        Availability, Battery, BatteryReading, Component, Effect, Engine, Identity, Input, Noise,
+        NoiseOption, Section,
     };
     use uuid::Uuid;
 
@@ -540,7 +552,7 @@ pnp = { source = "usb", vendor = 0x1234, product = 0x5678 }
     }
 
     #[test]
-    fn closing_before_a_publication_preserves_the_same_devices_last_readings() {
+    fn closing_a_partial_session_preserves_previously_published_sections_for_that_device() {
         struct OpeningEffects(Vec<Effect>);
 
         impl Engine for OpeningEffects {
@@ -553,7 +565,11 @@ pnp = { source = "usb", vendor = 0x1234, product = 0x5678 }
             }
         }
 
-        let session = |effects| Session::open(Box::new(OpeningEffects(effects)));
+        let closed_session = |effects| {
+            let mut session = Session::open(Box::new(OpeningEffects(effects)));
+            session.close(session.generation(), CloseReason::HostStop);
+            session
+        };
         let mut live = Live::new(Registry::new(&[]));
         live.device = Some(PairedDevice {
             name: "Headset".into(),
@@ -564,26 +580,62 @@ pnp = { source = "usb", vendor = 0x1234, product = 0x5678 }
             percent: Some(71),
             charging: Some(false),
         };
-        live.remember_session(session(vec![Effect::Publish(Section::Battery(Battery {
+        let noise = Noise {
             availability: Availability::Available,
-            readings: vec![reading],
-        }))]));
-        let mut unpublished = session(vec![]);
-        unpublished.close(unpublished.generation(), CloseReason::HostStop);
-        live.remember_session(unpublished);
+            options: vec![NoiseOption {
+                id: "quiet".into(),
+                label: "Quiet".into(),
+                selectable: true,
+                tag: None,
+            }],
+            current: Some("quiet".into()),
+        };
+        live.remember_session(closed_session(vec![
+            Effect::Publish(Section::Battery(Battery {
+                availability: Availability::Available,
+                readings: vec![reading],
+            })),
+            Effect::Publish(Section::Noise(noise.clone())),
+        ]));
+        live.remember_session(closed_session(vec![]));
         assert!(live.snapshot_is_stale());
         assert_eq!(live.snapshot().unwrap().battery.readings, [reading]);
+
+        let identity = Identity {
+            model_name: Some("Headset One".into()),
+            firmware: None,
+        };
+        live.remember_session(closed_session(vec![Effect::Publish(Section::Identity(
+            identity.clone(),
+        ))]));
+        let snapshot = live.snapshot().unwrap();
+        assert_eq!(snapshot.identity, identity);
+        assert_eq!(snapshot.battery.readings, [reading]);
+        assert_eq!(snapshot.noise, noise);
+        assert!(live.snapshot_is_stale());
+        assert_eq!(live.set_mode("quiet"), Err(RequestError::NotReady));
+
+        live.remember_session(closed_session(vec![Effect::Publish(Section::Battery(
+            Battery::default(),
+        ))]));
+        let snapshot = live.snapshot().unwrap();
+        assert_eq!(snapshot.battery, Battery::default());
+        assert_eq!(snapshot.identity, identity);
+        assert_eq!(snapshot.noise, noise);
 
         live.device.as_mut().unwrap().address = "second".into();
         assert!(live.snapshot().is_none());
         assert!(!live.snapshot_is_stale());
-        live.device.as_mut().unwrap().address = "first".into();
-
-        let explicitly_unknown =
-            session(vec![Effect::Publish(Section::Battery(Battery::default()))]);
-        assert!(!explicitly_unknown.is_ready());
-        assert!(explicitly_unknown.published_snapshot().is_some());
-        live.remember_session(explicitly_unknown);
-        assert_eq!(live.snapshot().unwrap().battery, Battery::default());
+        let second_identity = Identity {
+            model_name: Some("Headset Two".into()),
+            firmware: None,
+        };
+        live.remember_session(closed_session(vec![Effect::Publish(Section::Identity(
+            second_identity.clone(),
+        ))]));
+        let snapshot = live.snapshot().unwrap();
+        assert_eq!(snapshot.identity, second_identity);
+        assert_eq!(snapshot.battery, Battery::default());
+        assert_eq!(snapshot.noise, Noise::default());
     }
 }
