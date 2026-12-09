@@ -1,0 +1,5 @@
+# Sanitized extended status (0x61) derived from a Galaxy Buds4 Pro observation.
+# The 14-byte payload preserves the revision, earbud levels, case sentinel, and noise mode.
+# Other fields are zeroed, the optional tail is omitted, and the length and CRC are recomputed.
+# Left 85%, right 70%, case absent, noise cancelling active.
+fd1100610400554600000000000000000100e586dd

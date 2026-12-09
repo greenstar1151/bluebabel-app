@@ -1,13 +1,22 @@
 use bluebabel_app::{Recording, registry::Registration};
 use bluebabel_device_contract::Engine;
+use bluebabel_galaxy_buds as galaxy;
 use bluebabel_sony_mdr_v2 as mdr;
 
-pub const PLUGINS: &[Registration] = &[Registration {
-    manifest: mdr::MANIFEST,
-    create_engine: |model| {
-        mdr::create_engine(model).map(|engine| Box::new(engine) as Box<dyn Engine>)
+pub const PLUGINS: &[Registration] = &[
+    Registration {
+        manifest: mdr::MANIFEST,
+        create_engine: |model| {
+            mdr::create_engine(model).map(|engine| Box::new(engine) as Box<dyn Engine>)
+        },
     },
-}];
+    Registration {
+        manifest: galaxy::MANIFEST,
+        create_engine: |model| {
+            galaxy::create_engine(model).map(|engine| Box::new(engine) as Box<dyn Engine>)
+        },
+    },
+];
 
 pub const RECORDING: Recording<'static> = Recording {
     discovery: include_str!("../plugins/sony-mdr-v2/fixtures/wh-1000xm6-discovery.toml"),
@@ -24,6 +33,77 @@ mod tests {
         session::{RequestOutcome, Session},
     };
     use bluebabel_device_contract::CloseReason;
+
+    const BUDS4_PRO: Recording<'static> = Recording {
+        discovery: include_str!("../plugins/galaxy-buds/fixtures/buds4-pro-discovery.toml"),
+        frames: include_str!("../plugins/galaxy-buds/fixtures/buds4-pro-status.txt"),
+    };
+
+    #[test]
+    fn galaxy_recording_reports_both_earbuds_and_the_observed_mode() {
+        use bluebabel_device_contract::{Availability, Component, NoiseTag};
+        let registry = Registry::new(PLUGINS);
+        assert!(registry.diagnostics().is_empty());
+        let snapshot = BUDS4_PRO.replay(&registry).unwrap();
+        assert_eq!(
+            snapshot.identity.model_name.as_deref(),
+            Some("Galaxy Buds4 Pro")
+        );
+        assert_eq!(snapshot.battery.availability, Availability::Available);
+        let levels: Vec<_> = snapshot
+            .battery
+            .readings
+            .iter()
+            .map(|r| (r.component, r.percent))
+            .collect();
+        assert_eq!(levels.len(), 2);
+        assert!(levels.contains(&(Component::Left, Some(85))));
+        assert!(levels.contains(&(Component::Right, Some(70))));
+        assert_eq!(snapshot.noise.availability, Availability::Available);
+        let current = snapshot
+            .noise
+            .options
+            .iter()
+            .find(|option| Some(&option.id) == snapshot.noise.current.as_ref())
+            .expect("the reported mode must name an option");
+        assert_eq!(current.tag, Some(NoiseTag::Cancelling));
+        assert!(
+            snapshot
+                .noise
+                .options
+                .iter()
+                .all(|option| !option.selectable)
+        );
+    }
+
+    #[test]
+    fn galaxy_profile_requires_its_service_and_typed_device_id() {
+        use bluebabel_app::registry::{DiscoveredDevice, Pnp, PnpSource};
+        let registry = Registry::new(PLUGINS);
+        let mut device: DiscoveredDevice = toml::from_str(BUDS4_PRO.discovery).unwrap();
+        let Selection::Matched(profile) = registry.select(&device) else {
+            panic!("expected the Galaxy recording to match");
+        };
+        assert_eq!(
+            (profile.plugin_id(), profile.model_id()),
+            ("galaxy-buds", "buds4-pro")
+        );
+        let pnp = device.pnp.take().unwrap();
+        assert!(matches!(registry.select(&device), Selection::NoMatch));
+        device.pnp = Some(Pnp {
+            source: PnpSource::Usb,
+            ..pnp
+        });
+        assert!(matches!(registry.select(&device), Selection::NoMatch));
+        device.pnp = Some(Pnp {
+            product: pnp.product ^ 1,
+            ..pnp
+        });
+        assert!(matches!(registry.select(&device), Selection::NoMatch));
+        device.pnp = Some(pnp);
+        device.services.clear();
+        assert!(matches!(registry.select(&device), Selection::NoMatch));
+    }
 
     #[test]
     fn bundled_recording_supplies_the_desktop_readings() {

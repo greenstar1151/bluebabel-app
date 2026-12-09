@@ -17,6 +17,7 @@ publish = false
 
 [dependencies]
 bluebabel-device-contract = { path = "crates/device-contract" }
+bluebabel-galaxy-buds = { path = "plugins/galaxy-buds" }
 bluebabel-sony-mdr-v2 = { path = "plugins/sony-mdr-v2" }
 bluebabel-ui = { path = "vendor/bluebabel-ui/crates/ui" }
 gpui-kit = { version = "=0.9.1", default-features = false }
