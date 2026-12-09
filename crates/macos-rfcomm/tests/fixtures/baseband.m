@@ -140,6 +140,46 @@ static Result checkDiscovery(Scenario scenario, NSArray<IOBluetoothSDPServiceRec
     return result;
 }
 
+static void checkImmediateRetry(BOOL cancelDuringSDP) {
+    const char *address = "02-00-00-00-00-01";
+    device = [TestDevice new];
+    IOBluetoothDevice *peer = (IOBluetoothDevice *)device;
+    Result first = {0}, cancelled = {0}, retry = {0}, busy = {0};
+    void *token = bb_discover(address, &first, service, pnp, done);
+    drainMainQueue();
+    id<IOBluetoothDeviceAsyncCallbacks> old = device.delegate;
+    if (cancelDuringSDP) {
+        [old connectionComplete:peer status:kIOReturnSuccess];
+        drainMainQueue();
+    }
+    bb_discovery_release(token);
+
+    void *superseded = bb_discover(address, &cancelled, service, pnp, done);
+    drainMainQueue();
+    bb_discovery_release(superseded);
+    void *replacement = bb_discover(address, &retry, service, pnp, done);
+    void *concurrent = bb_discover(address, &busy, service, pnp, done);
+    drainMainQueue();
+    assert(!retry.completions && !cancelled.completions && device.opens == 1);
+    assert(busy.completions == 1 && busy.status == kIOReturnBusy);
+    bb_discovery_release(concurrent);
+
+    if (cancelDuringSDP) {
+        [old sdpQueryComplete:peer status:kIOReturnOffline];
+    } else {
+        [old connectionComplete:peer status:kIOReturnOffline];
+    }
+    drainMainQueue();
+    assert(device.opens == 2 && device.delegate != old && !retry.completions);
+    [device.delegate connectionComplete:peer status:kIOReturnSuccess];
+    drainMainQueue();
+    [device.delegate sdpQueryComplete:peer status:kIOReturnSuccess];
+    drainMainQueue();
+    assert(retry.completions == 1 && retry.status == kIOReturnSuccess);
+    assert(!first.completions && !cancelled.completions);
+    bb_discovery_release(replacement);
+}
+
 static NSDictionary *numberElement(BluetoothSDPDataElementTypeDescriptor type, unsigned size,
                                    uint32_t value) {
     return @{ @"DataElementType": @(type), @"DataElementSize": @(size), @"DataElementValue": @(value) };
@@ -197,6 +237,8 @@ int main(void) {
         checkDiscovery(BasebandCallbackError, nil);
         checkDiscovery(SDPStartError, nil);
         checkDiscovery(SDPCallbackError, nil);
+        checkImmediateRetry(NO);
+        checkImmediateRetry(YES);
 
         const uint8_t uuid32[] = {0x45, 0x22, 0x01, 0x11};
         const uint8_t expanded[] = {0x45, 0x22, 0x01, 0x11, 0x00, 0x00, 0x10, 0x00,
