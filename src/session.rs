@@ -1,0 +1,314 @@
+//! Drives a plugin on one open byte stream. The transport owner serializes reads,
+//! writable notifications, commands and wakeups on the same event loop.
+
+use std::collections::{HashMap, VecDeque};
+use std::io::{self, Write};
+use std::num::NonZeroU32;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::time::{Duration, Instant};
+
+use bluebabel_device_contract::{
+    Availability, CloseReason, Effect, Engine, Input, RequestId, WriteOutcome,
+};
+
+use crate::DeviceSnapshot;
+
+/// Identifies the connection that registered a transport callback.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Generation(u64);
+
+/// A one-shot callback. Its identity changes whenever the engine replaces a timer.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct Wakeup {
+    pub at: Instant,
+    generation: Generation,
+    sequence: u64,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestError {
+    NotReady,
+    Unavailable,
+    Busy,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RequestOutcome {
+    Engine(WriteOutcome),
+    Unconfirmed,
+    Interrupted,
+}
+
+/// Receives exactly one outcome. A caller can drop the receiver while the write settles.
+#[derive(Debug)]
+pub struct ModeRequest {
+    pub id: RequestId,
+    pub result: Receiver<RequestOutcome>,
+}
+
+struct Pending {
+    id: RequestId,
+    target: String,
+    deadline: Wakeup,
+    result: Sender<RequestOutcome>,
+}
+
+/// Owns a fresh engine from transport open through its final `Closed` input.
+pub struct Session {
+    generation: Generation,
+    engine: Option<Box<dyn Engine>>,
+    clock: Box<dyn Fn() -> Instant + Send>,
+    sequence: u64,
+    snapshot: DeviceSnapshot,
+    ready: bool,
+    closed: Option<CloseReason>,
+    outgoing: VecDeque<Vec<u8>>,
+    written: usize,
+    timers: HashMap<String, Wakeup>,
+    pending: Option<Pending>,
+}
+
+impl Session {
+    pub fn open(engine: Box<dyn Engine>) -> Self {
+        Self::with_clock(engine, Instant::now)
+    }
+
+    fn with_clock(engine: Box<dyn Engine>, clock: impl Fn() -> Instant + Send + 'static) -> Self {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
+            .expect("session generation exhausted");
+        let mut session = Self {
+            generation: Generation(id),
+            engine: Some(engine),
+            clock: Box::new(clock),
+            sequence: 0,
+            snapshot: DeviceSnapshot::default(),
+            ready: false,
+            closed: None,
+            outgoing: VecDeque::new(),
+            written: 0,
+            timers: HashMap::new(),
+            pending: None,
+        };
+        session.step(Input::Opened);
+        session
+    }
+
+    pub fn generation(&self) -> Generation {
+        self.generation
+    }
+
+    pub fn close_reason(&self) -> Option<CloseReason> {
+        self.closed
+    }
+
+    pub fn is_ready(&self) -> bool {
+        self.ready
+    }
+
+    /// The latest complete sections. After close these are the generation's last known readings.
+    pub fn snapshot(&self) -> &DeviceSnapshot {
+        &self.snapshot
+    }
+
+    pub fn into_snapshot(mut self) -> DeviceSnapshot {
+        self.close(self.generation, CloseReason::HostStop);
+        std::mem::take(&mut self.snapshot)
+    }
+
+    pub fn pending_request(&self) -> Option<(RequestId, &str)> {
+        self.pending.as_ref().map(|p| (p.id, p.target.as_str()))
+    }
+
+    pub fn receive(&mut self, generation: Generation, bytes: &[u8]) {
+        if generation == self.generation && !bytes.is_empty() {
+            self.step(Input::Received(bytes));
+        }
+    }
+
+    /// Attempts one write from the head of the queue when the stream is writable.
+    /// An empty or closed queue returns zero. Transient errors preserve the unwritten tail.
+    pub fn write_to(
+        &mut self,
+        generation: Generation,
+        writer: &mut impl Write,
+    ) -> io::Result<usize> {
+        if generation != self.generation {
+            return Ok(0);
+        }
+        let Some(frame) = self.outgoing.front() else {
+            return Ok(0);
+        };
+        let tail = &frame[self.written..];
+        let error = match writer.write(tail) {
+            Ok(0) => io::Error::from(io::ErrorKind::WriteZero),
+            Ok(n) if n <= tail.len() => {
+                self.written += n;
+                if self.written == frame.len() {
+                    self.outgoing.pop_front();
+                    self.written = 0;
+                }
+                return Ok(n);
+            }
+            Ok(_) => io::Error::new(io::ErrorKind::InvalidData, "write exceeded buffer length"),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    io::ErrorKind::WouldBlock | io::ErrorKind::Interrupted
+                ) =>
+            {
+                return Err(error);
+            }
+            Err(error) => error,
+        };
+        self.close(generation, CloseReason::IoError);
+        Err(error)
+    }
+
+    /// Dispatches a selectable option ID, even when it equals the observed mode.
+    /// The event loop can poll the result after dispatch or hand it to another task.
+    pub fn set_mode(
+        &mut self,
+        option: &str,
+        timeout_ms: NonZeroU32,
+    ) -> Result<ModeRequest, RequestError> {
+        if !self.ready {
+            return Err(RequestError::NotReady);
+        }
+        let noise = &self.snapshot.noise;
+        if noise.availability != Availability::Available
+            || !noise.options.iter().any(|o| o.id == option && o.selectable)
+        {
+            return Err(RequestError::Unavailable);
+        }
+        if self.pending.is_some() {
+            return Err(RequestError::Busy);
+        }
+        let deadline = self.wakeup_after(timeout_ms.get());
+        let id = deadline.sequence;
+        let (sender, result) = mpsc::channel();
+        self.pending = Some(Pending {
+            id,
+            target: option.to_owned(),
+            deadline,
+            result: sender,
+        });
+        self.step(Input::SetMode {
+            request: id,
+            option,
+            timeout_ms: timeout_ms.get(),
+        });
+        Ok(ModeRequest { id, result })
+    }
+
+    /// Earliest outstanding engine timer or request deadline, in arm order for ties.
+    pub fn next_wakeup(&self) -> Option<Wakeup> {
+        self.timers
+            .values()
+            .copied()
+            .chain(self.pending.as_ref().map(|p| p.deadline))
+            .min()
+    }
+
+    /// Call when the event loop dispatches this scheduled wakeup. A report already
+    /// dispatched at the deadline can settle the request before this callback runs.
+    pub fn dispatch_wakeup(&mut self, wakeup: Wakeup) {
+        if wakeup.generation != self.generation || wakeup.at > (self.clock)() {
+            return;
+        }
+        if let Some(pending) = self.pending.take_if(|p| p.deadline == wakeup) {
+            self.step(Input::Expired(pending.id));
+            let _ = pending.result.send(RequestOutcome::Unconfirmed);
+        } else if let Some(key) = self
+            .timers
+            .iter()
+            .find_map(|(key, t)| (*t == wakeup).then(|| key.clone()))
+        {
+            self.timers.remove(&key);
+            self.step(Input::TimerFired(&key));
+        }
+    }
+
+    fn wakeup_after(&mut self, delay_ms: u32) -> Wakeup {
+        self.sequence = self
+            .sequence
+            .checked_add(1)
+            .expect("session sequence exhausted");
+        Wakeup {
+            at: (self.clock)() + Duration::from_millis(u64::from(delay_ms)),
+            generation: self.generation,
+            sequence: self.sequence,
+        }
+    }
+
+    fn step(&mut self, input: Input<'_>) {
+        let Some(engine) = self.engine.as_mut() else {
+            return;
+        };
+        let mut completed = None;
+        let mut end = false;
+        for effect in engine.step(input) {
+            match effect {
+                Effect::Send(bytes) => {
+                    if !bytes.is_empty() {
+                        self.outgoing.push_back(bytes)
+                    }
+                }
+                Effect::Arm { key, delay_ms } => {
+                    let wakeup = self.wakeup_after(delay_ms);
+                    self.timers.insert(key, wakeup);
+                }
+                Effect::Cancel(key) => {
+                    self.timers.remove(&key);
+                }
+                Effect::Ready => self.ready = true,
+                Effect::Publish(section) => self.snapshot.publish(section),
+                Effect::Finish { request, outcome } => {
+                    if let Some(p) = self.pending.take_if(|p| p.id == request) {
+                        completed = Some((p.result, RequestOutcome::Engine(outcome)));
+                    }
+                }
+                Effect::End => {
+                    end = true;
+                    break;
+                }
+            }
+        }
+        if let Some((result, outcome)) = completed {
+            let _ = result.send(outcome);
+        }
+        if end {
+            self.close(self.generation, CloseReason::EngineEnd);
+        }
+    }
+
+    /// Ends this generation. The owner releases the underlying transport on close.
+    pub fn close(&mut self, generation: Generation, reason: CloseReason) {
+        if generation != self.generation {
+            return;
+        }
+        let Some(mut engine) = self.engine.take() else {
+            return;
+        };
+        self.closed = Some(reason);
+        self.ready = false;
+        self.outgoing.clear();
+        self.written = 0;
+        self.timers.clear();
+        if let Some(p) = self.pending.take() {
+            let _ = p.result.send(RequestOutcome::Interrupted);
+        }
+        engine.step(Input::Closed(reason));
+    }
+}
+
+impl Drop for Session {
+    fn drop(&mut self) {
+        self.close(self.generation, CloseReason::HostStop);
+    }
+}
+
+#[cfg(test)]
+mod tests;

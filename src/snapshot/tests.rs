@@ -1,6 +1,9 @@
 use std::collections::VecDeque;
+use std::sync::{Arc, Mutex};
 
-use bluebabel_device_contract::{Availability, BatteryReading, Component, NoiseOption};
+use bluebabel_device_contract::{
+    Availability, BatteryReading, Component, Effect, Input, NoiseOption,
+};
 
 use super::*;
 
@@ -12,26 +15,29 @@ enum Event {
 }
 
 struct RecordingEngine {
-    events: Vec<Event>,
+    events: Arc<Mutex<Vec<Event>>>,
     effects: VecDeque<Vec<Effect>>,
 }
 
 impl RecordingEngine {
-    fn new(effects: impl Into<VecDeque<Vec<Effect>>>) -> Self {
-        Self {
-            events: Vec::new(),
+    fn scripted(effects: impl Into<VecDeque<Vec<Effect>>>) -> (Box<Self>, Arc<Mutex<Vec<Event>>>) {
+        let events = Arc::new(Mutex::new(Vec::new()));
+        let engine = Box::new(Self {
+            events: Arc::clone(&events),
             effects: effects.into(),
-        }
+        });
+        (engine, events)
     }
 }
 
 impl Engine for RecordingEngine {
     fn step(&mut self, input: Input<'_>) -> Vec<Effect> {
+        let mut events = self.events.lock().unwrap();
         match input {
-            Input::Opened => self.events.push(Event::Opened),
-            Input::Received(chunk) => self.events.push(Event::Received(chunk.to_vec())),
+            Input::Opened => events.push(Event::Opened),
+            Input::Received(chunk) => events.push(Event::Received(chunk.to_vec())),
             Input::Closed(reason) => {
-                self.events.push(Event::Closed(reason));
+                events.push(Event::Closed(reason));
                 return Vec::new();
             }
             input => panic!("unexpected input during replay: {input:?}"),
@@ -75,7 +81,7 @@ fn replay_delivers_chunks_in_order_and_replaces_whole_sections() {
         ],
         current: Some("outdoor".into()),
     };
-    let mut engine = RecordingEngine::new([
+    let (engine, events) = RecordingEngine::scripted([
         vec![
             Effect::Send(vec![0xaa]),
             Effect::Arm {
@@ -114,10 +120,10 @@ fn replay_delivers_chunks_in_order_and_replaces_whole_sections() {
     ]);
 
     let snapshot =
-        DeviceSnapshot::replay(&mut engine, "# capture\n\n 00Af \r\n  # comment\n1a\n").unwrap();
+        Recording::replay_frames(engine, "# capture\n\n 00Af \r\n  # comment\n1a\n").unwrap();
 
     assert_eq!(
-        engine.events,
+        *events.lock().unwrap(),
         [
             Event::Opened,
             Event::Received(vec![0x00, 0xaf]),
@@ -139,15 +145,15 @@ fn replay_stops_on_end_and_keeps_earlier_publications() {
         current: Some("unlisted".into()),
         ..Noise::default()
     };
-    let mut engine = RecordingEngine::new([
+    let (engine, events) = RecordingEngine::scripted([
         vec![],
         vec![Effect::Publish(Section::Noise(noise.clone())), Effect::End],
     ]);
 
-    let snapshot = DeviceSnapshot::replay(&mut engine, "ff\nzz\n").unwrap();
+    let snapshot = Recording::replay_frames(engine, "ff\nzz\n").unwrap();
 
     assert_eq!(
-        engine.events,
+        *events.lock().unwrap(),
         [
             Event::Opened,
             Event::Received(vec![0xff]),
@@ -162,12 +168,12 @@ fn replay_stops_on_end_and_keeps_earlier_publications() {
 
 #[test]
 fn replay_honors_end_during_open() {
-    let mut engine = RecordingEngine::new([vec![Effect::End]]);
+    let (engine, events) = RecordingEngine::scripted([vec![Effect::End]]);
 
-    let snapshot = DeviceSnapshot::replay(&mut engine, "ff\n").unwrap();
+    let snapshot = Recording::replay_frames(engine, "ff\n").unwrap();
 
     assert_eq!(
-        engine.events,
+        *events.lock().unwrap(),
         [Event::Opened, Event::Closed(CloseReason::EngineEnd)]
     );
     assert_eq!(snapshot.noise, Noise::default());
@@ -176,12 +182,12 @@ fn replay_honors_end_during_open() {
 
 #[test]
 fn replay_reports_the_line_of_invalid_hex_and_closes_the_engine() {
-    let mut engine = RecordingEngine::new([vec![], vec![]]);
+    let (engine, events) = RecordingEngine::scripted([vec![], vec![]]);
 
-    let error = DeviceSnapshot::replay(&mut engine, "# capture\n00\n\nabc\nff\n").unwrap_err();
+    let error = Recording::replay_frames(engine, "# capture\n00\n\nabc\nff\n").unwrap_err();
 
     assert_eq!(
-        engine.events,
+        *events.lock().unwrap(),
         [
             Event::Opened,
             Event::Received(vec![0x00]),
