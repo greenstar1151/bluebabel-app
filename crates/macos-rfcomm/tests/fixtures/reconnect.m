@@ -22,6 +22,7 @@ extern void bb_channel_release(void *);
 @end
 
 @interface TestDevice : NSObject
+@property(nonatomic) BOOL reuseChannel;
 @property(nonatomic, weak) TestChannel *channel;
 @property(nonatomic, copy) TestChannel *(^cachedChannel)(void);
 @end
@@ -35,7 +36,7 @@ extern void bb_channel_release(void *);
 - (IOReturn)openRFCOMMChannelAsync:(IOBluetoothRFCOMMChannel * __autoreleasing *)outChannel
                     withChannelID:(BluetoothRFCOMMChannelID)channelID delegate:(id)owner {
     assert(channelID == 7 && owner == nil);
-    TestChannel *channel = [TestChannel new];
+    TestChannel *channel = self.reuseChannel ? self.channel : [TestChannel new];
     // Replacing the framework's cached completion disposes its retain of the prior channel.
     self.cachedChannel = ^{ return channel; };
     self.channel = channel;
@@ -74,6 +75,12 @@ static void *openChannel(unsigned *opened) {
     return token;
 }
 
+static void recordBusy(void *context, int event, __unused const uint8_t *bytes,
+                       __unused size_t length, int32_t status) {
+    assert(event == 1 && status == kIOReturnBusy);
+    ++*(unsigned *)context;
+}
+
 static void completeOpen(void) {
     @autoreleasepool {
         TestChannel *channel = device.channel;
@@ -103,7 +110,38 @@ int main(void) {
             retired = device.channel;
             callback = retired.owner;
             bb_channel_release(first);
-            assert(retired && callback && retired.closes == 1 && !retired.owner);
+            assert(retired && callback && retired.closes == 1 && retired.owner == callback);
+        }
+
+        @autoreleasepool {
+            // The framework may return a closing channel before its close notification.
+            // Even if it clears its delegate early, that channel still belongs to the old open.
+            device.reuseChannel = YES;
+            retired.owner = nil;
+            unsigned busy = 0;
+            void *overlap = bb_channel_open("02-00-00-00-00-01", 7, &busy, recordBusy);
+            drainMainQueue();
+            assert(busy == 1 && !retired.owner);
+            bb_channel_release(overlap);
+            assert(retired.closes == 1);
+
+            [callback rfcommChannelClosed:(IOBluetoothRFCOMMChannel *)retired];
+            drainMainQueue();
+            unsigned reusedOpens = 0;
+            void *reused = openChannel(&reusedOpens);
+            drainMainQueue();
+            completeOpen();
+            assert(reusedOpens == 1 && retired.owner != callback);
+            [callback rfcommChannelClosed:(IOBluetoothRFCOMMChannel *)retired];
+            drainMainQueue();
+            assert(retired.owner);
+            bb_channel_release(reused);
+            @autoreleasepool {
+                [retired.owner rfcommChannelClosed:(IOBluetoothRFCOMMChannel *)retired];
+            }
+            drainMainQueue();
+            assert(!retired.owner);
+            device.reuseChannel = NO;
         }
 
         void *second = openChannel(&secondOpens);
