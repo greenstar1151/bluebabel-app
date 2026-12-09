@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use bluebabel_device_contract::{
-    Availability, CloseReason, Effect, Engine, Input, RequestId, WriteOutcome,
+    Availability, CloseReason, Effect, Engine, Input, RequestId, Section, WriteOutcome,
 };
 
 use crate::DeviceSnapshot;
@@ -54,6 +54,13 @@ struct Pending {
     result: Sender<RequestOutcome>,
 }
 
+#[derive(Clone, Copy, Default)]
+struct Publications {
+    identity: bool,
+    battery: bool,
+    noise: bool,
+}
+
 /// Owns a fresh engine from transport open through its final `Closed` input.
 pub struct Session {
     generation: Generation,
@@ -61,6 +68,7 @@ pub struct Session {
     clock: Box<dyn Fn() -> Instant + Send>,
     sequence: u64,
     snapshot: DeviceSnapshot,
+    publications: Publications,
     ready: bool,
     closed: Option<CloseReason>,
     outgoing: VecDeque<Vec<u8>>,
@@ -85,6 +93,7 @@ impl Session {
             clock: Box::new(clock),
             sequence: 0,
             snapshot: DeviceSnapshot::default(),
+            publications: Publications::default(),
             ready: false,
             closed: None,
             outgoing: VecDeque::new(),
@@ -111,6 +120,31 @@ impl Session {
     /// The latest complete sections. After close these are the generation's last known readings.
     pub fn snapshot(&self) -> &DeviceSnapshot {
         &self.snapshot
+    }
+
+    /// Returns the snapshot once the engine has published at least one section.
+    pub fn published_snapshot(&self) -> Option<&DeviceSnapshot> {
+        let Publications {
+            identity,
+            battery,
+            noise,
+        } = self.publications;
+        (identity || battery || noise).then_some(&self.snapshot)
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn merge_publications(self, history: &mut DeviceSnapshot) {
+        let publications = self.publications;
+        let snapshot = self.into_snapshot();
+        if publications.identity {
+            history.identity = snapshot.identity;
+        }
+        if publications.battery {
+            history.battery = snapshot.battery;
+        }
+        if publications.noise {
+            history.noise = snapshot.noise;
+        }
     }
 
     pub fn into_snapshot(mut self) -> DeviceSnapshot {
@@ -264,7 +298,14 @@ impl Session {
                     self.timers.remove(&key);
                 }
                 Effect::Ready => self.ready = true,
-                Effect::Publish(section) => self.snapshot.publish(section),
+                Effect::Publish(section) => {
+                    match &section {
+                        Section::Identity(_) => self.publications.identity = true,
+                        Section::Battery(_) => self.publications.battery = true,
+                        Section::Noise(_) => self.publications.noise = true,
+                    }
+                    self.snapshot.publish(section);
+                }
                 Effect::Finish { request, outcome } => {
                     if let Some(p) = self.pending.take_if(|p| p.id == request) {
                         completed = Some((p.result, RequestOutcome::Engine(outcome)));

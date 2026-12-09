@@ -18,6 +18,17 @@ To build from source, install Rust with [rustup](https://rustup.rs/).
 cargo run --locked
 ```
 
+## Connect a headset on macOS
+
+Pair your headset in System Settings, then build and open the app bundle. The build uses Python 3 from the Xcode Command Line Tools and signs the bundle for local use.
+
+```sh
+python3 scripts/bundle-macos.py
+open target/BlueBabel.app
+```
+
+Choose a headset from the paired-device list and click **Connect**. BlueBabel checks for a compatible device plugin when you connect. Battery levels and listening mode reflect what the headset reports. While a mode change is pending, BlueBabel keeps showing the last reported mode and then shows the request’s outcome.
+
 ## License
 
 Licensed under [Apache-2.0](LICENSE).
