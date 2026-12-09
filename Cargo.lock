@@ -624,6 +624,16 @@ name = "bluebabel-device-contract"
 version = "0.1.0"
 
 [[package]]
+name = "bluebabel-macos-rfcomm"
+version = "0.1.0"
+dependencies = [
+ "async-channel",
+ "cc",
+ "tempfile",
+ "uuid",
+]
+
+[[package]]
 name = "bluebabel-sony-mdr-v2"
 version = "0.1.0"
 dependencies = [
