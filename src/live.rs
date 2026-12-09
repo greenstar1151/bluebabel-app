@@ -4,7 +4,9 @@ use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
 use bluebabel_device_contract::CloseReason;
-use bluebabel_macos_rfcomm::{Channel, ChannelEvent, Discovery, PairedDevice, ServiceDiscovery};
+use bluebabel_macos_rfcomm::{
+    Channel, ChannelEvent, Discovery, DiscoverySource, PairedDevice, ServiceDiscovery,
+};
 
 use crate::DeviceSnapshot;
 use crate::registry::{DiscoveredDevice, MatchedPlugin, Pnp, PnpSource, Registry, Selection};
@@ -357,7 +359,7 @@ impl Live {
         };
         // The registry is immutable throughout the connection, so the discovery facts
         // identify the same profile after RFCOMM reports a successful open.
-        match select_profile(&self.registry, &facts) {
+        match matched_profile(self.registry.select(&facts)) {
             Ok(profile) => match profile.create_engine() {
                 Some(engine) => {
                     self.state = State::Connected {
@@ -466,18 +468,21 @@ fn select_channel(
             })
         }),
     };
-    let profile = select_profile(registry, &facts)?;
+    let profile = match discovery.source {
+        DiscoverySource::Fresh => matched_profile(registry.select(&facts))?,
+        DiscoverySource::CachedAfterTimeout => match registry.select_cached(&facts) {
+            Selection::Matched(profile) => profile,
+            _ => return Err(ConnectionOutcome::TimedOut),
+        },
+    };
     let channel = discovery.channel_for(profile.service_uuid()).map_err(|_| {
         ConnectionOutcome::Failed("The matched service has no unique RFCOMM channel".into())
     })?;
     Ok((facts, channel))
 }
 
-fn select_profile<'a>(
-    registry: &'a Registry,
-    facts: &DiscoveredDevice,
-) -> Result<MatchedPlugin<'a>, ConnectionOutcome> {
-    match registry.select(facts) {
+fn matched_profile(selection: Selection<'_>) -> Result<MatchedPlugin<'_>, ConnectionOutcome> {
+    match selection {
         Selection::Matched(profile) => Ok(profile),
         Selection::NoMatch => Err(ConnectionOutcome::Failed(
             "No plugin matches this device".into(),
@@ -518,6 +523,7 @@ pnp = { source = "usb", vendor = 0x1234, product = 0x5678 }
             create_engine: |_| panic!("SDP selection must not create an engine"),
         }]);
         let mut discovery = ServiceDiscovery {
+            source: DiscoverySource::Fresh,
             services: vec![(SERVICE, 7), (SERVICE, 7)],
             pnp: Some((0x0002, 0x1234, 0x5678)),
         };
@@ -532,6 +538,43 @@ pnp = { source = "usb", vendor = 0x1234, product = 0x5678 }
         assert!(select_channel(&registry, &discovery).is_err());
         discovery.pnp = None;
         assert!(select_channel(&registry, &discovery).is_err());
+    }
+
+    #[test]
+    fn timed_out_sdp_uses_only_the_channel_of_a_product_specific_service() {
+        const GENERIC: &str = r#"
+format = "0.1"
+id = "generic-audio"
+version = "0.1.0"
+[[model]]
+id = "generic"
+service_uuid = "234d4b93-033e-4d3c-a8d9-cfc629f688e1"
+"#;
+        let registry = Registry::new(&[MANIFEST, GENERIC].map(|manifest| Registration {
+            manifest,
+            create_engine: |_| panic!("SDP selection must not create an engine"),
+        }));
+        let other = Uuid::from_u128(1);
+        let mut discovery = ServiceDiscovery {
+            source: DiscoverySource::CachedAfterTimeout,
+            services: vec![(other, 3), (SERVICE, 11)],
+            pnp: Some((0x0002, 0x1234, 0x5678)),
+        };
+        assert_eq!(select_channel(&registry, &discovery).unwrap().1, 11);
+        discovery.services.push((SERVICE, 12));
+        assert!(select_channel(&registry, &discovery).is_err());
+        discovery.services.truncate(1);
+        assert!(select_channel(&registry, &discovery).is_err());
+        discovery.services.push((SERVICE, 11));
+        for pnp in [None, Some((0x0002, 0x1234, 0x5679))] {
+            discovery.pnp = pnp;
+            assert_eq!(
+                select_channel(&registry, &discovery).unwrap_err(),
+                ConnectionOutcome::TimedOut
+            );
+        }
+        discovery.source = DiscoverySource::Fresh;
+        assert_eq!(select_channel(&registry, &discovery).unwrap().1, 11);
     }
 
     #[test]

@@ -88,6 +88,8 @@ typedef enum {
     BasebandCallbackError,
     SDPStartError,
     SDPCallbackError,
+    SDPStartTimeout,
+    SDPCallbackTimeout,
 } Scenario;
 
 static Result checkDiscovery(Scenario scenario, NSArray<IOBluetoothSDPServiceRecord *> *records) {
@@ -95,9 +97,10 @@ static Result checkDiscovery(Scenario scenario, NSArray<IOBluetoothSDPServiceRec
     device.services = records;
     const IOReturn failure = 0x0a;
     device.openStatus = scenario == BasebandStartError ? failure : kIOReturnSuccess;
-    device.queryStatus = scenario == SDPStartError ? failure : kIOReturnSuccess;
+    if (scenario == SDPStartError) device.queryStatus = failure;
+    if (scenario == SDPStartTimeout) device.queryStatus = kIOReturnTimeout;
     Result result = {0};
-    void *token = bb_discover("02-00-00-00-00-01", &result, service, pnp, done);
+    void *token = bb_discover("02-00-00-00-00-01", 5000, &result, service, pnp, done);
     assert(token && !device.opens && !device.queries && !result.completions);
     drainMainQueue();
     assert(device.opens == 1 && !device.queries);
@@ -125,14 +128,16 @@ static Result checkDiscovery(Scenario scenario, NSArray<IOBluetoothSDPServiceRec
                                                                 && result.status == failure);
     } else {
         assert(device.queries == 1);
-        if (scenario != SDPStartError) {
+        if (scenario != SDPStartError && scenario != SDPStartTimeout) {
             assert(!result.completions);
             IOReturn queryStatus = scenario == SDPCallbackError ? failure : kIOReturnSuccess;
+            if (scenario == SDPCallbackTimeout) queryStatus = kIOReturnTimeout;
             [device.delegate sdpQueryComplete:bluetoothDevice status:queryStatus];
             drainMainQueue();
         }
-        assert(result.completions == 1 && result.stage == BBDiscoverySDP);
-        assert(result.status == (scenario == OpenSuccess ? kIOReturnSuccess : failure));
+        BOOL usedCache = scenario == SDPStartTimeout || scenario == SDPCallbackTimeout;
+        assert(result.completions == 1 && result.stage == (usedCache ? BBDiscoveryCachedSDP : BBDiscoverySDP));
+        assert(result.status == (scenario == OpenSuccess || usedCache ? kIOReturnSuccess : failure));
     }
     if (token) {
         bb_discovery_release(token);
@@ -145,7 +150,7 @@ static void checkImmediateRetry(BOOL cancelDuringSDP) {
     device = [TestDevice new];
     IOBluetoothDevice *peer = (IOBluetoothDevice *)device;
     Result first = {0}, cancelled = {0}, retry = {0}, busy = {0};
-    void *token = bb_discover(address, &first, service, pnp, done);
+    void *token = bb_discover(address, 5000, &first, service, pnp, done);
     drainMainQueue();
     id<IOBluetoothDeviceAsyncCallbacks> old = device.delegate;
     if (cancelDuringSDP) {
@@ -154,11 +159,11 @@ static void checkImmediateRetry(BOOL cancelDuringSDP) {
     }
     bb_discovery_release(token);
 
-    void *superseded = bb_discover(address, &cancelled, service, pnp, done);
+    void *superseded = bb_discover(address, 5000, &cancelled, service, pnp, done);
     drainMainQueue();
     bb_discovery_release(superseded);
-    void *replacement = bb_discover(address, &retry, service, pnp, done);
-    void *concurrent = bb_discover(address, &busy, service, pnp, done);
+    void *replacement = bb_discover(address, 5000, &retry, service, pnp, done);
+    void *concurrent = bb_discover(address, 5000, &busy, service, pnp, done);
     drainMainQueue();
     assert(!retry.completions && !cancelled.completions && device.opens == 1);
     assert(busy.completions == 1 && busy.status == kIOReturnBusy);
@@ -185,7 +190,7 @@ static NSDictionary *numberElement(BluetoothSDPDataElementTypeDescriptor type, u
     return @{ @"DataElementType": @(type), @"DataElementSize": @(size), @"DataElementValue": @(value) };
 }
 
-static void checkSingletonService(const uint8_t *bytes, size_t length, const uint8_t expected[16]) {
+static IOBluetoothSDPServiceRecord *serviceRecord(const uint8_t *bytes, size_t length) {
     NSData *uuid = [NSData dataWithBytes:bytes length:length];
     IOBluetoothSDPUUID *rfcomm = [IOBluetoothSDPUUID uuid16:kBluetoothSDPUUID16RFCOMM];
     NSDictionary *channel = numberElement(kBluetoothSDPDataElementTypeUnsignedInt, 1, 7);
@@ -193,14 +198,58 @@ static void checkSingletonService(const uint8_t *bytes, size_t length, const uin
     IOBluetoothSDPDataElement *protocols =
         [IOBluetoothSDPDataElement withElementValue:@[@[rfcomm, channel]]];
     assert([classes getArrayValue] == nil && [classes getUUIDValue].length == length);
-    IOBluetoothSDPServiceRecord *record = [IOBluetoothSDPServiceRecord withServiceDictionary:@{
+    return [IOBluetoothSDPServiceRecord withServiceDictionary:@{
         @(kBluetoothSDPAttributeIdentifierServiceClassIDList): classes,
         @(kBluetoothSDPAttributeIdentifierProtocolDescriptorList): protocols,
     } device:nil];
-    Result result = checkDiscovery(OpenSuccess, @[record]);
+}
+
+static void checkSingletonService(const uint8_t *bytes, size_t length, const uint8_t expected[16]) {
+    Result result = checkDiscovery(OpenSuccess, @[serviceRecord(bytes, length)]);
     assert(result.serviceReports == 1 && result.channel == 7);
     assert(memcmp(result.uuid, expected, sizeof(result.uuid)) == 0);
     assert(result.pnpReports == 0);
+}
+
+static void checkSDPTimeoutAndRetry(NSArray *records) {
+    const char *address = "02-00-00-00-00-01";
+    device = [TestDevice new];
+    device.services = records;
+    IOBluetoothDevice *peer = (IOBluetoothDevice *)device;
+    Result first = {0}, retry = {0}, fresh = {0};
+    void *token = bb_discover(address, 0, &first, service, pnp, done);
+    drainMainQueue();
+    assert(device.opens == 1 && !first.completions && !device.queries);
+    __weak id<IOBluetoothDeviceAsyncCallbacks> old = device.delegate;
+    [old connectionComplete:peer status:kIOReturnSuccess];
+    drainMainQueue();
+    drainMainQueue();
+    assert(first.completions == 1 && first.stage == BBDiscoveryCachedSDP && !first.status);
+    assert(first.serviceReports == 1 && first.channel == 7);
+    bb_discovery_release(token);
+    assert(old);
+
+    token = bb_discover(address, 5000, &retry, service, pnp, done);
+    drainMainQueue();
+    assert(device.opens == 2 && !retry.completions);
+    [device.delegate connectionComplete:peer status:kIOReturnSuccess];
+    drainMainQueue();
+    assert(device.queries == 1 && retry.completions == 1 && retry.stage == BBDiscoveryCachedSDP);
+    assert(!retry.status && retry.serviceReports == 1 && retry.channel == 7);
+    bb_discovery_release(token);
+
+    token = bb_discover(address, 5000, &fresh, service, pnp, done);
+    drainMainQueue();
+    [old sdpQueryComplete:peer status:kIOReturnSuccess];
+    drainMainQueue();
+    assert(!fresh.completions && first.completions == 1 && retry.completions == 1);
+    [device.delegate connectionComplete:peer status:kIOReturnSuccess];
+    drainMainQueue();
+    assert(device.queries == 2 && !fresh.completions);
+    [device.delegate sdpQueryComplete:peer status:kIOReturnSuccess];
+    drainMainQueue();
+    assert(fresh.completions == 1 && fresh.stage == BBDiscoverySDP && !fresh.status);
+    bb_discovery_release(token);
 }
 
 static void checkPnpRecord(BluetoothSDPDataElementTypeDescriptor vendorType, uint32_t vendorId,
@@ -247,6 +296,11 @@ int main(void) {
                                    0x86, 0x7b, 0x37, 0x69, 0x43, 0x60, 0x19, 0xc5};
         checkSingletonService(uuid32, sizeof(uuid32), expanded);
         checkSingletonService(uuid128, sizeof(uuid128), uuid128);
+        NSArray *cachedRecords = @[serviceRecord(uuid128, sizeof(uuid128))];
+        assert(checkDiscovery(SDPStartTimeout, cachedRecords).channel == 7);
+        assert(checkDiscovery(SDPCallbackTimeout, cachedRecords).channel == 7);
+        assert(!checkDiscovery(SDPCallbackError, cachedRecords).serviceReports);
+        checkSDPTimeoutAndRetry(cachedRecords);
         checkPnpRecord(kBluetoothSDPDataElementTypeUnsignedInt, UINT16_MAX, YES);
         checkPnpRecord(kBluetoothSDPDataElementTypeUnsignedInt, UINT16_MAX + 1u, NO);
         checkPnpRecord(kBluetoothSDPDataElementTypeSignedInt, 0x1234, NO);
