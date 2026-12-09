@@ -100,9 +100,8 @@ impl std::io::Write for Channel {
         })
     }
 
-    // Accepted bytes have already been passed to the native channel.
     fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
+        self.flush_output()
     }
 }
 

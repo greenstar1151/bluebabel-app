@@ -154,7 +154,6 @@ fn rfcomm_read_boundaries_do_not_change_the_replay() {
     assert_eq!(replay(&[stream]).1, expected);
 }
 
-// The remaining tests supply synthetic events after the recorded read-only session.
 const ACK_ONE: &str = "3e010100000000023c";
 const ACK_ZERO: &str = "3e010000000000013c";
 const READBACK: &str = "3e0c010000000266198e3c";
@@ -179,6 +178,73 @@ fn assert_pending(effects: &[Effect]) {
     );
 }
 
+#[test]
+fn recorded_ambient_notification_and_off_readback_settle_as_different() {
+    // The GET was a later manual refresh. Replay its reply against the automatic GET.
+    assert_conflicting_mode_reports(
+        "ambient",
+        "3e0c0000000009671901000100140000ab3c",
+        "3e0c0000000009681901010100140000ad3c",
+        "3e010100000000023c3e0c0100000009691901010100140000af3c",
+    );
+}
+
+#[test]
+fn recorded_cancelling_notification_and_immediate_off_readback_settle_as_different() {
+    // The driver issued the GET as soon as it received the SET acknowledgment.
+    assert_conflicting_mode_reports(
+        "cancelling",
+        "3e0c0000000009671901000000140000aa3c",
+        "3e0c0000000009681901010000140000ac3c",
+        "3e010100000000023c3e0c0100000009691901010000140000ae3c",
+    );
+}
+
+fn assert_conflicting_mode_reports(
+    target: &str,
+    off_report: &str,
+    expected_set: &str,
+    ack_and_notification: &str,
+) {
+    // The exchange starts at the last settings report before the write.
+    let (mut engine, _) = replay(&recorded_frames());
+    let before = receive(&mut engine, off_report);
+    assert_eq!(noise(&before).unwrap().current.as_deref(), Some("off"));
+
+    let write = set_mode(&mut engine, 7, target);
+    assert_eq!(sent(&write), [bytes(expected_set)]);
+    assert_pending(&write);
+
+    let update = receive(&mut engine, ack_and_notification);
+    assert_eq!(sent(&update), [bytes(READBACK), bytes(ACK_ZERO)]);
+    assert_eq!(noise(&update).unwrap().current.as_deref(), Some(target));
+    assert_pending(&update);
+
+    let ack = receive(&mut engine, ACK_ZERO);
+    assert!(sent(&ack).is_empty());
+    assert_pending(&ack);
+    let reply = receive(&mut engine, off_report);
+    assert_eq!(sent(&reply), [bytes(ACK_ONE)]);
+    let mut results = reply.iter().filter(|effect| {
+        matches!(
+            effect,
+            Effect::Publish(Section::Noise(_)) | Effect::Finish { .. }
+        )
+    });
+    assert!(
+        matches!(results.next(), Some(Effect::Publish(Section::Noise(n))) if n.current.as_deref() == Some("off"))
+    );
+    assert_eq!(
+        results.next(),
+        Some(&Effect::Finish {
+            request: 7,
+            outcome: WriteOutcome::Different
+        })
+    );
+    assert_eq!(results.next(), None);
+}
+
+// The remaining tests supply synthetic events after the recorded read-only session.
 #[test]
 fn mode_write_preserves_neighboring_settings_and_finishes_on_readback() {
     let (mut engine, _) = replay(&recorded_frames());

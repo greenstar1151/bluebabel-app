@@ -22,6 +22,7 @@ typedef NS_ENUM(NSUInteger, BBChannelState) {
 @class BBRFCOMMSession;
 
 @interface BBRFCOMMDelegate : NSObject <IOBluetoothRFCOMMChannelDelegate>
+@property(nonatomic) BOOL closed;
 @property(nonatomic, weak) BBRFCOMMSession *session;
 @property(nonatomic, strong) BBRFCOMMDelegate *previousDelegate;
 @property(nonatomic, strong) NSMutableData *pendingWrite;
@@ -79,8 +80,12 @@ typedef NS_ENUM(NSUInteger, BBChannelState) {
 
 - (void)rfcommChannelClosed:(IOBluetoothRFCOMMChannel *)channel {
     dispatch_async(dispatch_get_main_queue(), ^{
+        self.closed = YES;
         BBRFCOMMSession *session = self.session;
         if (!session || session.channel != channel) {
+            if ([channel delegate] == self) {
+                [channel setDelegate:nil];
+            }
             return;
         }
         session.remoteClosed = YES;
@@ -186,7 +191,8 @@ static IOBluetoothDevice *pairedDeviceForAddress(NSString *address) {
 
     // Opening waits for an incoming data listener. Passing nil lets us check whether
     // the framework returned an existing channel before installing our delegate.
-    if ([channel delegate] || [channel isOpen] || [channel isIncoming]) {
+    BBRFCOMMDelegate *previous = objc_getAssociatedObject(channel, &channelDelegateKey);
+    if ([channel delegate] || [channel isOpen] || [channel isIncoming] || (previous && !previous.closed)) {
         [self completeOpen:kIOReturnBusy];
         return;
     }
@@ -197,7 +203,7 @@ static IOBluetoothDevice *pairedDeviceForAddress(NSString *address) {
     self.channel = channel;
     // The framework does not retain the delegate and may still have a callback in flight
     // when the session retires. Pending write storage also follows the channel lifetime.
-    delegate.previousDelegate = objc_getAssociatedObject(channel, &channelDelegateKey);
+    delegate.previousDelegate = previous;
     objc_setAssociatedObject(channel, &channelDelegateKey, delegate, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     status = [channel setDelegate:delegate];
     if (status != kIOReturnSuccess) {
@@ -230,11 +236,12 @@ static IOBluetoothDevice *pairedDeviceForAddress(NSString *address) {
     IOBluetoothRFCOMMChannel *channel = self.channel;
     id channelDelegate = [channel delegate];
     if (channel && (!channelDelegate || channelDelegate == self.delegate)) {
-        if (channelDelegate) {
-            [channel setDelegate:nil];
-        }
         if (!self.remoteClosed) {
+            // A closing channel can be returned by another open. Keep its delegate
+            // until the close callback so the next generation cannot adopt it.
             [channel closeChannel];
+        } else if (channelDelegate) {
+            [channel setDelegate:nil];
         }
     }
     self.channel = nil;

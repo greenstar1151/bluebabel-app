@@ -49,6 +49,7 @@ static BOOL basebandIsUp(IOReturn status) {
 
 @interface BBDiscovery : NSObject <IOBluetoothDeviceAsyncCallbacks> {
     NSData *_queryAddress;
+    BBDiscovery *_successor;
     BOOL _awaitingBaseband;
     void *_context;
     BBService _service;
@@ -86,14 +87,27 @@ static NSMutableDictionary<NSData *, BBDiscovery *> *pendingQueries;
     }
 }
 
+- (BOOL)isCancelled {
+    @synchronized (self) {
+        return _done == NULL;
+    }
+}
+
 - (void)start:(BluetoothDeviceAddress)address {
     @synchronized (self) {
         if (_done == NULL) {
             return;
         }
         NSData *key = [NSData dataWithBytes:address.data length:sizeof(address.data)];
-        if (pendingQueries[key] != nil) {
-            [self finish:nil stage:BBDiscoveryDeviceLookup status:kIOReturnBusy];
+        BBDiscovery *pending = pendingQueries[key];
+        if (pending != nil) {
+            // IOBluetooth still owns the outstanding operation after its caller cancels.
+            // Start the replacement only after the old completion releases this address.
+            if ([pending isCancelled] && (!pending->_successor || [pending->_successor isCancelled])) {
+                pending->_successor = self;
+            } else {
+                [self finish:nil stage:BBDiscoveryDeviceLookup status:kIOReturnBusy];
+            }
             return;
         }
         IOBluetoothDevice *device = [IOBluetoothDevice deviceWithAddress:&address];
@@ -160,8 +174,16 @@ static NSMutableDictionary<NSData *, BBDiscovery *> *pendingQueries;
 }
 
 - (void)removePendingQuery {
-    [pendingQueries removeObjectForKey:_queryAddress];
+    NSData *key = _queryAddress;
+    [pendingQueries removeObjectForKey:key];
     _queryAddress = nil;
+    BBDiscovery *next = _successor;
+    _successor = nil;
+    if (next) {
+        BluetoothDeviceAddress address;
+        [key getBytes:address.data length:sizeof(address.data)];
+        [next start:address];
+    }
 }
 
 - (void)remoteNameRequestComplete:(IOBluetoothDevice *)device status:(IOReturn)status {}
