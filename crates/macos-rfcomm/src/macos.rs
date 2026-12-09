@@ -1,5 +1,6 @@
 use std::cell::{Cell, RefCell};
 use std::ffi::{CStr, CString, c_char, c_int, c_void};
+use std::io;
 use std::marker::PhantomData;
 use std::ptr::{self, NonNull};
 use std::rc::Rc;
@@ -185,10 +186,28 @@ enum ChannelState {
     Closed,
 }
 
+#[derive(Clone, Copy)]
+enum OutputState {
+    Idle,
+    Pending,
+    Closed(i32),
+}
+
+impl OutputState {
+    fn flush(self) -> io::Result<()> {
+        match self {
+            Self::Idle => Ok(()),
+            Self::Pending => Err(io::ErrorKind::WouldBlock.into()),
+            Self::Closed(0) => Err(io::ErrorKind::BrokenPipe.into()),
+            Self::Closed(status) => Err(io::Error::other(Error::Platform(status))),
+        }
+    }
+}
+
 struct ChannelCallbacks {
     events: Sender<ChannelEvent>,
     activity: async_channel::Sender<()>,
-    terminal: Cell<bool>,
+    output: Cell<OutputState>,
 }
 
 pub struct Channel {
@@ -212,7 +231,7 @@ impl Channel {
         let callbacks = NonNull::from(Box::leak(Box::new(ChannelCallbacks {
             events: send,
             activity: signal,
-            terminal: Cell::new(false),
+            output: Cell::new(OutputState::Idle),
         })));
         // The callback context stays allocated until this channel releases its handle.
         let handle = unsafe {
@@ -271,7 +290,8 @@ impl Channel {
             ChannelState::Closed => return Err(Error::Closed),
         }
         // Let the caller receive an already queued disconnect before attempting another write.
-        if unsafe { self.callbacks.as_ref() }.terminal.get() {
+        let callbacks = unsafe { self.callbacks.as_ref() };
+        if matches!(callbacks.output.get(), OutputState::Closed(_)) {
             return Err(Error::WouldBlock);
         }
         // The handle is live and the open callback has completed.
@@ -286,7 +306,13 @@ impl Channel {
             return Err(Error::Platform(status));
         }
         self.state = ChannelState::Writing;
+        callbacks.output.set(OutputState::Pending);
         Ok(len)
+    }
+
+    pub(super) fn flush_output(&self) -> io::Result<()> {
+        // Inspect completion without consuming the caller's queued channel events.
+        unsafe { self.callbacks.as_ref() }.output.get().flush()
     }
 }
 
@@ -324,8 +350,10 @@ unsafe extern "C" fn channel_event(
         _ => return,
     };
     let callbacks = unsafe { &*context.cast::<ChannelCallbacks>() };
-    if matches!(&event, ChannelEvent::Closed(_)) {
-        callbacks.terminal.set(true);
+    match event {
+        ChannelEvent::Closed(status) => callbacks.output.set(OutputState::Closed(status)),
+        ChannelEvent::Writable => callbacks.output.set(OutputState::Idle),
+        _ => {}
     }
     let _ = callbacks.events.send(event);
     let activity = callbacks.activity.clone();
@@ -455,20 +483,30 @@ mod tests {
         let callbacks = ChannelCallbacks {
             events: send,
             activity: signal,
-            terminal: Cell::new(false),
+            output: Cell::new(OutputState::Idle),
         };
         let context = ptr::from_ref(&callbacks).cast_mut().cast();
         let mut payload = [1, 2, 3];
         // Data is supplied only for the duration of its callback.
         unsafe {
             channel_event(context, OPEN, ptr::null(), 0, 0);
+            callbacks.output.set(OutputState::Pending);
             channel_event(context, DATA, payload.as_ptr(), payload.len(), 0);
+            assert_eq!(
+                callbacks.output.get().flush().unwrap_err().kind(),
+                io::ErrorKind::WouldBlock
+            );
             channel_event(context, WRITE_COMPLETE, ptr::null(), 0, 0);
+            assert!(callbacks.output.get().flush().is_ok());
             payload.fill(0);
             channel_event(context, DATA, payload.as_ptr(), payload.len(), 0);
             channel_event(context, WRITE_COMPLETE, ptr::null(), 0, -7);
         }
-        assert!(callbacks.terminal.get());
+        let error = callbacks.output.get().flush().unwrap_err();
+        assert_eq!(
+            error.get_ref().and_then(|e| e.downcast_ref::<Error>()),
+            Some(&Error::Platform(-7))
+        );
         assert_eq!(activity.try_recv(), Ok(()));
         assert_eq!(activity.try_recv(), Err(async_channel::TryRecvError::Empty));
         assert_eq!(
