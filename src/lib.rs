@@ -9,8 +9,12 @@ mod snapshot;
 use std::error::Error;
 use std::io::{self, Write};
 
-use bluebabel_device_contract::Component;
-use bluebabel_ui::{ActiveTheme, Battery, BatteryRow, Space, Surface, Text, Theme};
+use bluebabel_device_contract::{Availability, Component};
+use bluebabel_ui::{
+    ActiveTheme, Battery, BatteryRow, ButtonGroup, ControlSize, Segment, SegmentWidth, Space,
+    Surface, Text, TextWeight, Theme,
+};
+use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use registry::{Registration, Registry};
 pub use snapshot::{DeviceSnapshot, Recording};
@@ -112,26 +116,82 @@ impl DeviceView {
         cx.notify();
     }
 
-    fn readings(&self, device: &DeviceSnapshot, cx: &mut Context<Self>) -> Surface {
-        #[cfg(target_os = "macos")]
-        let stale = self
-            .live
-            .as_ref()
-            .is_some_and(live::Live::snapshot_is_stale);
-        #[cfg(not(target_os = "macos"))]
-        let stale = false;
-        #[cfg(target_os = "macos")]
-        let mode_controls = self.render_mode_controls(cx);
-        #[cfg(not(target_os = "macos"))]
-        let mode_controls: Option<AnyElement> = None;
+    fn render_preview_header(
+        &self,
+        device: Option<&DeviceSnapshot>,
+        cx: &Context<Self>,
+    ) -> Surface {
+        let theme = cx.theme();
+        let palette = theme.palette();
+        let name = device
+            .and_then(|snapshot| snapshot.identity.model_name.as_deref())
+            .unwrap_or("Unknown device");
+        let subtitle = match device.and_then(|snapshot| snapshot.identity.firmware.as_deref()) {
+            Some(firmware) => format!("Recorded session · Firmware {firmware}"),
+            None => "Recorded session".to_owned(),
+        };
+        Surface::new().flex().flex_col().child(
+            div()
+                .flex()
+                .items_start()
+                .justify_between()
+                .gap(theme.space(Space::Medium))
+                .child(
+                    div()
+                        .flex_1()
+                        .min_w_0()
+                        .flex()
+                        .flex_col()
+                        .gap(theme.space(Space::ExtraSmall))
+                        .child(Text::heading(name.to_owned()).id("device-name").wrap())
+                        .child(Text::body(subtitle).id("data-source").muted().wrap()),
+                )
+                .child(
+                    div()
+                        .flex_none()
+                        .rounded_full()
+                        .bg(palette.accent_surface)
+                        .text_color(palette.on_accent_surface)
+                        .px(theme.space(Space::Small))
+                        .py(px(2.))
+                        .child(Text::label("Preview").weight(TextWeight::Medium)),
+                ),
+        )
+    }
+
+    fn render_battery_card(
+        &self,
+        device: &DeviceSnapshot,
+        stale: bool,
+        cx: &Context<Self>,
+    ) -> Surface {
         let theme = cx.theme();
         let readings = &device.battery.readings;
-        let battery = if readings.is_empty() {
-            Text::body("Not reported")
-                .id("battery-unavailable")
-                .muted()
+        let heading = if stale {
+            "Last known battery"
+        } else {
+            "Battery"
+        };
+        let body = if readings.is_empty() {
+            div()
+                .flex()
+                .flex_col()
+                .gap(theme.space(Space::ExtraSmall))
+                .child(
+                    Battery::new("battery-unknown")
+                        .accessibility_label("Battery")
+                        .level(None)
+                        .stale(stale)
+                        .full_width(),
+                )
+                .child(
+                    Text::label("Not reported yet")
+                        .id("battery-unavailable")
+                        .muted(),
+                )
                 .into_any_element()
         } else {
+            let single_headset = readings.len() == 1 && readings[0].component == Component::Headset;
             BatteryRow::new()
                 .batteries(readings.iter().map(|reading| {
                     let label = match reading.component {
@@ -140,97 +200,184 @@ impl DeviceView {
                         Component::Right => "Right",
                         Component::Case => "Case",
                     };
-                    Battery::new(label)
-                        .label(label)
+                    let battery = Battery::new(label)
                         .stale(stale)
                         .level(reading.percent)
-                        .charging(reading.charging == Some(true))
+                        .charging(reading.charging == Some(true));
+                    if single_headset {
+                        battery.accessibility_label("Headset battery")
+                    } else {
+                        battery.label(label)
+                    }
                 }))
                 .into_any_element()
         };
-        let noise_mode = device.noise_mode_label().unwrap_or("Not reported");
+
         Surface::new()
             .flex()
             .flex_col()
             .gap(theme.space(Space::Medium))
-            .child(Text::title("Battery").id("battery-heading"))
-            .child(battery)
-            .child(div().h_px().w_full().bg(theme.palette().outline))
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
                     .items_center()
                     .justify_between()
                     .gap(theme.space(Space::Small))
-                    .child(Text::title("Noise mode").id("noise-heading"))
-                    .child(Text::body(noise_mode.to_owned()).id("noise-mode")),
+                    .child(Text::title(heading).id("battery-heading"))
+                    .when(stale, |row| row.child(status_pill("Stale", theme))),
             )
-            .children(mode_controls)
+            .child(body)
     }
+
+    fn render_noise_card(
+        &self,
+        device: &DeviceSnapshot,
+        stale: bool,
+        cx: &mut Context<Self>,
+    ) -> Surface {
+        let theme = *cx.theme();
+        let options = &device.noise.options;
+        let available = device.noise.availability == Availability::Available && !options.is_empty();
+        let has_selectable = options.iter().any(|option| option.selectable);
+
+        #[cfg(target_os = "macos")]
+        let (can_write, group_disabled, footer) = self.noise_interaction(device, stale, cx);
+        #[cfg(not(target_os = "macos"))]
+        let (can_write, group_disabled, footer): (bool, bool, Option<AnyElement>) = (
+            false,
+            false,
+            available.then(|| {
+                Text::label("Captured from the bundled headset recording.")
+                    .id("noise-request-status")
+                    .muted()
+                    .wrap()
+                    .into_any_element()
+            }),
+        );
+
+        let badge = if available && !has_selectable {
+            Some(status_pill("Read-only", &theme))
+        } else {
+            None
+        };
+
+        let body = if available {
+            let group = ButtonGroup::new("noise-control-group")
+                .accessibility_label("Noise control")
+                .size(ControlSize::Compact)
+                .segment_width(SegmentWidth::Content)
+                .full_width()
+                .segments(options.iter().map(|option| {
+                    Segment::new(option.id.clone(), option.label.clone())
+                        .id(option.id.clone())
+                        .selectable(can_write && option.selectable)
+                }))
+                .selected(device.noise.current.clone())
+                .disabled(group_disabled);
+            #[cfg(target_os = "macos")]
+            let group = group.when(can_write, |group| {
+                group.on_change(cx.listener(|view, id: &String, window, cx| {
+                    view.request_noise_mode(id, window, cx);
+                }))
+            });
+            group.into_any_element()
+        } else {
+            let label = device.noise_mode_label().unwrap_or("Not reported");
+            Text::body(label.to_owned())
+                .id("noise-mode")
+                .muted()
+                .into_any_element()
+        };
+
+        Surface::new()
+            .flex()
+            .flex_col()
+            .gap(theme.space(Space::Medium))
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .justify_between()
+                    .gap(theme.space(Space::Small))
+                    .child(Text::title("Noise control").id("noise-heading"))
+                    .children(badge),
+            )
+            .child(body)
+            .children(footer)
+    }
+}
+
+pub(crate) fn status_pill(label: &'static str, theme: &Theme) -> Div {
+    let palette = theme.palette();
+    div()
+        .flex_none()
+        .rounded_full()
+        .bg(palette.surface_raised)
+        .px(theme.space(Space::Small))
+        .py(px(2.))
+        .child(Text::label(label).weight(TextWeight::Medium).muted())
 }
 
 impl Render for DeviceView {
     fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let snapshot = self.snapshot().cloned();
         #[cfg(target_os = "macos")]
-        let controls = self.live.is_some().then(|| self.render_controls(cx));
+        let stale = self
+            .live
+            .as_ref()
+            .is_some_and(live::Live::snapshot_is_stale);
         #[cfg(not(target_os = "macos"))]
-        let controls: Option<AnyElement> = None;
-        let snapshot = self.snapshot();
-        let name = snapshot.and_then(|device| device.identity.model_name.as_deref());
+        let stale = false;
+
         #[cfg(target_os = "macos")]
-        let name = name.or_else(|| {
-            self.live.as_ref()?.device().map(|device| {
-                if device.name.is_empty() {
-                    device.address.as_str()
-                } else {
-                    device.name.as_str()
-                }
-            })
-        });
-        let name = name.unwrap_or(if self.recording.is_some() {
-            "Unknown device"
+        let (header, footer_controls) = if self.live.is_some() {
+            (
+                self.render_live_header(snapshot.as_ref(), cx),
+                self.render_device_switcher(cx),
+            )
         } else {
-            "Headsets"
-        });
-        #[cfg(target_os = "macos")]
-        let source = self.live.as_ref().map_or_else(
-            || Some("Recorded session".to_owned()),
-            |live| live.device().map(|_| self.display_source()),
-        );
+            (self.render_preview_header(snapshot.as_ref(), cx), None)
+        };
         #[cfg(not(target_os = "macos"))]
-        let source = Some("Recorded session");
-        let readings = snapshot.map(|device| self.readings(device, cx));
-        let theme = cx.theme();
+        let (header, footer_controls): (Surface, Option<AnyElement>) =
+            (self.render_preview_header(snapshot.as_ref(), cx), None);
+
+        let battery_card = snapshot
+            .as_ref()
+            .map(|device| self.render_battery_card(device, stale, cx));
+        let noise_card = snapshot
+            .as_ref()
+            .map(|device| self.render_noise_card(device, stale, cx));
+
+        let theme = *cx.theme();
         let palette = theme.palette();
         let root = div().id("device-window").track_focus(&self.focus);
         #[cfg(target_os = "macos")]
         let root = root.on_action(|_: &CloseWindow, window, _| window.remove_window());
+        let top_inset = if cfg!(target_os = "macos") {
+            px(40.)
+        } else {
+            theme.space(Space::ExtraLarge)
+        };
+
         root.size_full()
             .overflow_y_scroll()
             .bg(palette.background)
             .text_color(palette.on_surface)
-            .p(theme.space(Space::Large))
+            .px(theme.space(Space::ExtraLarge))
+            .pt(top_inset)
+            .pb(theme.space(Space::ExtraLarge))
             .child(
                 div()
                     .mx_auto()
-                    .max_w(px(560.))
+                    .max_w(px(520.))
                     .flex()
                     .flex_col()
                     .gap(theme.space(Space::Large))
-                    .child(
-                        div()
-                            .flex()
-                            .flex_col()
-                            .gap(theme.space(Space::ExtraSmall))
-                            .child(Text::heading(name.to_owned()).id("device-name").wrap())
-                            .children(
-                                source
-                                    .map(|text| Text::body(text).id("data-source").muted().wrap()),
-                            ),
-                    )
-                    .children(controls)
-                    .children(readings),
+                    .child(header)
+                    .children(battery_card)
+                    .children(noise_card)
+                    .children(footer_controls),
             )
     }
 }
@@ -259,17 +406,25 @@ pub fn run(plugins: &[Registration], recording: Recording<'_>) -> Result<(), Box
         bluebabel_ui::init(cx.window_appearance(), cx);
         #[cfg(target_os = "macos")]
         register_window_commands(cx);
+        #[cfg(target_os = "macos")]
+        let titlebar = Some(TitlebarOptions {
+            title: Some("BlueBabel".into()),
+            appears_transparent: true,
+            traffic_light_position: Some(point(px(16.), px(14.))),
+        });
+        #[cfg(not(target_os = "macos"))]
+        let titlebar = Some(TitlebarOptions {
+            title: Some("BlueBabel".into()),
+            ..Default::default()
+        });
         let options = WindowOptions {
             window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
                 None,
-                size(px(420.), px(if bundled { 520. } else { 320. })),
+                size(px(480.), px(if bundled { 560. } else { 420. })),
                 cx,
             ))),
-            window_min_size: Some(size(px(280.), px(240.))),
-            titlebar: Some(TitlebarOptions {
-                title: Some("BlueBabel".into()),
-                ..Default::default()
-            }),
+            window_min_size: Some(size(px(380.), px(320.))),
+            titlebar,
             ..Default::default()
         };
         gpui_kit::open_window(options, cx, |window, cx| {

@@ -1,18 +1,19 @@
 use std::collections::HashMap;
 
-use bluebabel_device_contract::{Availability, WriteOutcome};
+use bluebabel_device_contract::{Availability, CloseReason, WriteOutcome};
 use bluebabel_macos_rfcomm::{PairedDevice, paired_devices};
 use bluebabel_ui::{
-    ActiveTheme, Button, ButtonVariant, Select, SelectOption, Snackbar, Space, Surface, Text,
+    ActiveTheme, Button, ButtonVariant, ControlSize, LoadingIndicator, Select, SelectOption,
+    Snackbar, Space, Surface, Text,
 };
 use gpui_kit::*;
 
-use crate::DeviceView;
-use crate::live::Phase;
+use crate::live::{ConnectionOutcome, Phase};
 use crate::session::{RequestError, RequestOutcome};
+use crate::{DeviceSnapshot, DeviceView};
 
 impl DeviceView {
-    pub(super) fn display_source(&self) -> String {
+    pub(super) fn display_source(&self, snapshot: Option<&DeviceSnapshot>) -> String {
         let Some(live) = &self.live else {
             return "Recorded session".into();
         };
@@ -21,54 +22,71 @@ impl DeviceView {
         }
         let phase = live.phase();
         let stale = live.snapshot_is_stale();
+        let firmware = snapshot.and_then(|s| s.identity.firmware.as_deref());
         let source = match phase {
-            Phase::Idle if stale => "Last known readings",
-            Phase::Idle => "Disconnected",
-            Phase::Discovering => "Checking Bluetooth services…",
-            Phase::Opening => "Opening Bluetooth connection…",
-            Phase::Initializing => "Reading headset settings…",
-            Phase::Ready => "Connected via Bluetooth",
+            Phase::Idle if stale => "Disconnected · Last known readings".to_owned(),
+            Phase::Idle => "Disconnected".to_owned(),
+            Phase::Discovering => "Checking Bluetooth services…".to_owned(),
+            Phase::Opening => "Opening Bluetooth connection…".to_owned(),
+            Phase::Initializing => "Reading headset settings…".to_owned(),
+            Phase::Ready => match firmware {
+                Some(version) => format!("Connected · Firmware {version}"),
+                None => "Connected".to_owned(),
+            },
         };
         if stale && phase != Phase::Idle {
-            format!("{source} Last known readings shown.")
+            format!("{source} · Last known readings shown")
         } else {
-            source.into()
+            source
         }
     }
 
-    pub(super) fn render_controls(&self, cx: &mut Context<Self>) -> AnyElement {
-        let live = self.live.as_ref().expect("live connection controls");
+    pub(super) fn render_live_header(
+        &self,
+        snapshot: Option<&DeviceSnapshot>,
+        cx: &mut Context<Self>,
+    ) -> Surface {
+        let live = self.live.as_ref().expect("live connection state");
+        let theme = *cx.theme();
+        let palette = theme.palette();
+
+        let Some(device) = live.device() else {
+            return self.render_setup_card(cx);
+        };
+
         let phase = live.phase();
-        let theme = cx.theme();
-        let action = if phase == Phase::Idle {
-            let label = if self.paired.is_none() {
-                "List paired devices"
-            } else {
-                "Refresh paired devices"
-            };
-            Button::new("list-paired-devices")
-                .label(label)
-                .variant(if self.paired.is_none() {
-                    ButtonVariant::Filled
-                } else {
-                    ButtonVariant::Tonal
-                })
-                .on_click(cx.listener(|view, _, _, cx| {
-                    let devices = paired_devices()
-                        .map(|mut devices| {
-                            devices.sort_by_cached_key(|device| {
-                                (device.name.trim().to_lowercase(), device.address.clone())
-                            });
-                            devices
-                        })
-                        .map_err(|error| error.to_string());
-                    if let Ok(devices) = &devices {
-                        preserve_selection(&mut view.selected_address, devices);
-                    }
-                    view.paired = Some(devices);
-                    view.schedule_live(cx);
-                }))
+        let fallback_name = if device.name.is_empty() {
+            device.address.as_str()
         } else {
+            device.name.as_str()
+        };
+        let name = snapshot
+            .and_then(|s| s.identity.model_name.as_deref())
+            .unwrap_or(fallback_name);
+        let status_text = self.display_source(snapshot);
+
+        let indicator: AnyElement = match phase {
+            Phase::Discovering | Phase::Opening | Phase::Initializing => {
+                LoadingIndicator::new("connection-progress", status_text.clone())
+                    .decorative(true)
+                    .into_any_element()
+            }
+            Phase::Ready => div()
+                .flex_none()
+                .size(px(8.))
+                .rounded_full()
+                .bg(palette.accent)
+                .into_any_element(),
+            Phase::Idle => div()
+                .flex_none()
+                .size(px(8.))
+                .rounded_full()
+                .border_1()
+                .border_color(palette.on_surface_muted)
+                .into_any_element(),
+        };
+
+        let action = (phase != Phase::Idle).then(|| {
             let (label, accessibility_label) = match phase {
                 Phase::Ready => ("Disconnect", "Disconnect headset"),
                 _ => ("Cancel", "Cancel connecting to headset"),
@@ -76,59 +94,193 @@ impl DeviceView {
             Button::new("end-bluetooth-connection")
                 .label(label)
                 .accessibility_label(accessibility_label)
+                .variant(ButtonVariant::Tonal)
+                .size(ControlSize::Compact)
                 .on_click(cx.listener(|view, _, _, cx| {
                     if let Some(live) = &mut view.live {
                         live.disconnect();
                     }
                     view.schedule_live(cx);
                 }))
-        };
+        });
 
-        let mut controls = Surface::new()
+        let error_callout = live
+            .connection_outcome()
+            .filter(|outcome| is_error_outcome(outcome))
+            .map(|outcome| {
+                Surface::raised().child(
+                    Text::body(outcome.to_string())
+                        .id("connection-outcome")
+                        .color(palette.error)
+                        .wrap(),
+                )
+            });
+
+        Surface::new()
             .flex()
             .flex_col()
-            .gap(theme.space(Space::Small))
+            .gap(theme.space(Space::Medium))
             .child(
                 div()
                     .flex()
-                    .flex_wrap()
-                    .items_center()
+                    .items_start()
                     .justify_between()
-                    .gap(theme.space(Space::Small))
-                    .child(Text::title("Bluetooth").id("bluetooth-heading"))
-                    .child(action),
-            );
-        if let Some(outcome) = live
-            .connection_outcome()
-            .map(ToString::to_string)
-            .filter(|outcome| outcome != &self.display_source())
-        {
-            controls = controls.child(Text::body(outcome).id("connection-outcome").muted().wrap());
+                    .gap(theme.space(Space::Medium))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(theme.space(Space::ExtraSmall))
+                            .child(Text::heading(name.to_owned()).id("device-name").wrap())
+                            .child(
+                                div()
+                                    .flex()
+                                    .items_center()
+                                    .gap(theme.space(Space::Small))
+                                    .child(indicator)
+                                    .child(div().min_w_0().flex_1().child(
+                                        Text::body(status_text).id("data-source").muted().wrap(),
+                                    )),
+                            ),
+                    )
+                    .children(action),
+            )
+            .children(error_callout)
+    }
+
+    fn render_setup_card(&self, cx: &mut Context<Self>) -> Surface {
+        let theme = *cx.theme();
+        let refresh = self.paired.is_some().then(|| self.refresh_button(cx));
+        let body = self.render_paired_section(cx);
+
+        Surface::new()
+            .flex()
+            .flex_col()
+            .gap(theme.space(Space::Large))
+            .child(
+                div()
+                    .flex()
+                    .items_start()
+                    .justify_between()
+                    .gap(theme.space(Space::Medium))
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w_0()
+                            .flex()
+                            .flex_col()
+                            .gap(theme.space(Space::ExtraSmall))
+                            .child(Text::heading("BlueBabel").id("device-name"))
+                            .child(
+                                Text::body(
+                                    "Connect a paired headset to view battery and noise control.",
+                                )
+                                .id("data-source")
+                                .muted()
+                                .wrap(),
+                            ),
+                    )
+                    .children(refresh),
+            )
+            .child(body)
+    }
+
+    pub(super) fn render_device_switcher(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
+        let live = self.live.as_ref()?;
+        if live.device().is_none() || live.phase() != Phase::Idle {
+            return None;
         }
-        if phase == Phase::Idle {
-            match &self.paired {
-                None => {}
-                Some(Err(error)) => {
-                    controls = controls.child(
-                        Text::body(format!("Couldn’t list paired devices. {error}"))
-                            .id("paired-device-list-error")
-                            .wrap(),
-                    );
-                }
-                Some(Ok(devices)) if devices.is_empty() => {
-                    controls = controls.child(
-                        Text::body("No paired devices found. Pair a headset in System Settings, then refresh.")
-                            .id("paired-device-list-empty")
-                            .muted()
-                            .wrap(),
-                    );
-                }
-                Some(Ok(devices)) => {
-                    controls = controls.child(self.paired_device_picker(devices, cx));
-                }
-            }
+        let theme = *cx.theme();
+        let refresh = self.paired.is_some().then(|| self.refresh_button(cx));
+        Some(
+            Surface::new()
+                .flex()
+                .flex_col()
+                .gap(theme.space(Space::Medium))
+                .child(
+                    div()
+                        .flex()
+                        .items_center()
+                        .justify_between()
+                        .gap(theme.space(Space::Small))
+                        .child(Text::title("Bluetooth").id("bluetooth-heading"))
+                        .children(refresh),
+                )
+                .child(self.render_paired_section(cx))
+                .into_any_element(),
+        )
+    }
+
+    fn refresh_button(&self, cx: &mut Context<Self>) -> Button {
+        Button::new("list-paired-devices")
+            .label("Refresh")
+            .accessibility_label("Refresh paired devices")
+            .variant(ButtonVariant::Text)
+            .size(ControlSize::Compact)
+            .on_click(cx.listener(|view, _, _, cx| view.load_paired_devices(cx)))
+    }
+
+    fn load_paired_devices(&mut self, cx: &mut Context<Self>) {
+        let devices = paired_devices()
+            .map(|mut devices| {
+                devices.sort_by_cached_key(|device| {
+                    (device.name.trim().to_lowercase(), device.address.clone())
+                });
+                devices
+            })
+            .map_err(|error| error.to_string());
+        if let Ok(devices) = &devices {
+            preserve_selection(&mut self.selected_address, devices);
         }
-        controls.into_any_element()
+        self.paired = Some(devices);
+        self.schedule_live(cx);
+    }
+
+    fn render_paired_section(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
+        let palette = theme.palette();
+        match &self.paired {
+            None => Surface::raised()
+                .flex()
+                .flex_col()
+                .items_start()
+                .gap(theme.space(Space::Medium))
+                .child(
+                    Text::body(
+                        "Pair your headphones or earbuds in System Settings, then load your paired devices.",
+                    )
+                    .muted()
+                    .wrap(),
+                )
+                .child(
+                    Button::new("list-paired-devices")
+                        .label("List paired devices")
+                        .variant(ButtonVariant::Filled)
+                        .on_click(cx.listener(|view, _, _, cx| view.load_paired_devices(cx))),
+                )
+                .into_any_element(),
+            Some(Err(error)) => Surface::raised()
+                .child(
+                    Text::body(format!("Couldn’t list paired devices. {error}"))
+                        .id("paired-device-list-error")
+                        .color(palette.error)
+                        .wrap(),
+                )
+                .into_any_element(),
+            Some(Ok(devices)) if devices.is_empty() => Surface::raised()
+                .child(
+                    Text::body(
+                        "No paired devices found. Pair a headset in System Settings, then refresh.",
+                    )
+                    .id("paired-device-list-empty")
+                    .muted()
+                    .wrap(),
+                )
+                .into_any_element(),
+            Some(Ok(devices)) => self.paired_device_picker(devices, cx).into_any_element(),
+        }
     }
 
     fn paired_device_picker(
@@ -154,10 +306,9 @@ impl DeviceView {
 
         div()
             .flex()
-            .flex_col()
-            .items_start()
+            .items_center()
             .gap(cx.theme().space(Space::Small))
-            .child(picker)
+            .child(div().flex_1().min_w_0().child(picker))
             .child(
                 Button::new("connect-selected-device")
                     .label("Connect")
@@ -177,71 +328,120 @@ impl DeviceView {
             )
     }
 
-    pub(super) fn render_mode_controls(&self, cx: &mut Context<Self>) -> Option<AnyElement> {
-        let live = self.live.as_ref()?;
-        let pending = live.pending_label();
-        let feedback = pending
-            .map(|label| format!("Requesting {label}…"))
-            .or_else(|| {
-                live.mode_outcome()
-                    .map(|outcome| mode_outcome_label(outcome).into())
-            });
-        let options = live.snapshot().filter(|snapshot| {
-            live.phase() == Phase::Ready
-                && !live.snapshot_is_stale()
-                && snapshot.noise.availability == Availability::Available
-                && snapshot
-                    .noise
-                    .options
-                    .iter()
-                    .any(|option| option.selectable)
-        });
-        if options.is_none() && feedback.is_none() {
-            return None;
-        }
-
-        let theme = cx.theme();
-        let mut controls = div().flex().flex_col().gap(theme.space(Space::Small));
-        if let Some(snapshot) = options {
-            let buttons = snapshot
-                .noise
-                .options
-                .iter()
-                .filter(|option| option.selectable)
-                .map(|option| {
-                    let id = option.id.clone();
-                    Button::new(format!("set-noise-mode-{id}"))
-                        .label(option.label.clone())
-                        .accessibility_label(format!("Set noise mode to {}", option.label))
-                        .disabled(pending.is_some())
-                        .on_click(cx.listener(move |view, _, window, cx| {
-                            let Some(live) = &mut view.live else {
-                                return;
-                            };
-                            if let Err(error) = live.set_mode(&id) {
-                                Snackbar::new(mode_error_label(error)).show(window, cx);
-                            }
-                            view.schedule_live(cx);
-                        }))
-                });
-            controls = controls.child(
-                div()
-                    .flex()
-                    .flex_wrap()
-                    .gap(theme.space(Space::Small))
-                    .children(buttons),
-            );
-        }
-        if let Some(feedback) = feedback {
-            controls = controls.child(
-                Text::body(feedback)
+    pub(super) fn noise_interaction(
+        &self,
+        device: &DeviceSnapshot,
+        stale: bool,
+        cx: &Context<Self>,
+    ) -> (bool, bool, Option<AnyElement>) {
+        let theme = *cx.theme();
+        let palette = theme.palette();
+        let Some(live) = self.live.as_ref() else {
+            let available = device.noise.availability == Availability::Available
+                && !device.noise.options.is_empty();
+            let footer = available.then(|| {
+                Text::label("Captured from the bundled headset recording.")
                     .id("noise-request-status")
                     .muted()
-                    .wrap(),
-            );
-        }
-        Some(controls.into_any_element())
+                    .wrap()
+                    .into_any_element()
+            });
+            return (false, false, footer);
+        };
+
+        let ready = live.phase() == Phase::Ready && !stale;
+        let available = device.noise.availability == Availability::Available
+            && !device.noise.options.is_empty();
+        let has_selectable = device.noise.options.iter().any(|option| option.selectable);
+        let pending = live.pending_label();
+        let can_write = ready && available && has_selectable && pending.is_none();
+        // Keep read-only connected sessions un-dimmed so the reported mode stays highlighted.
+        let group_disabled = pending.is_some() || !ready;
+
+        let footer = if let Some(label) = pending {
+            Some(
+                div()
+                    .id("noise-request-status")
+                    .flex()
+                    .items_center()
+                    .gap(theme.space(Space::Small))
+                    .child(
+                        LoadingIndicator::new("mode-pending", format!("Switching to {label}"))
+                            .decorative(true),
+                    )
+                    .child(
+                        div()
+                            .min_w_0()
+                            .flex_1()
+                            .child(Text::label(format!("Switching to {label}…")).muted().wrap()),
+                    )
+                    .into_any_element(),
+            )
+        } else if let Some(outcome) = live.mode_outcome() {
+            let text = Text::label(mode_outcome_label(outcome))
+                .id("noise-request-status")
+                .wrap();
+            let styled = if is_error_mode_outcome(outcome) {
+                text.color(palette.error)
+            } else {
+                text.muted()
+            };
+            Some(styled.into_any_element())
+        } else if ready && available && !has_selectable {
+            Some(
+                Text::label("Reported by headset · mode switching is read-only for this plugin.")
+                    .id("noise-request-status")
+                    .muted()
+                    .wrap()
+                    .into_any_element(),
+            )
+        } else if stale && available {
+            Some(
+                Text::label("Last reported mode before disconnect.")
+                    .id("noise-request-status")
+                    .muted()
+                    .wrap()
+                    .into_any_element(),
+            )
+        } else {
+            None
+        };
+
+        (can_write, group_disabled, footer)
     }
+
+    pub(super) fn request_noise_mode(
+        &mut self,
+        id: &str,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let Some(live) = &mut self.live else {
+            return;
+        };
+        if let Err(error) = live.set_mode(id) {
+            Snackbar::new(mode_error_label(error)).show(window, cx);
+        }
+        self.schedule_live(cx);
+    }
+}
+
+fn is_error_outcome(outcome: &ConnectionOutcome) -> bool {
+    matches!(
+        outcome,
+        ConnectionOutcome::Failed(_)
+            | ConnectionOutcome::TimedOut
+            | ConnectionOutcome::Closed(CloseReason::EngineEnd | CloseReason::IoError)
+    )
+}
+
+fn is_error_mode_outcome(outcome: RequestOutcome) -> bool {
+    matches!(
+        outcome,
+        RequestOutcome::Engine(WriteOutcome::Refused | WriteOutcome::Unavailable)
+            | RequestOutcome::Unconfirmed
+            | RequestOutcome::Interrupted
+    )
 }
 
 fn selected_device<'a>(
