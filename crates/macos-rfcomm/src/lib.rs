@@ -18,10 +18,19 @@ pub struct PairedDevice {
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServiceDiscovery {
-    /// Advertised service classes and their RFCOMM channels from a single SDP query.
+    pub source: DiscoverySource,
+    /// Advertised service classes and their RFCOMM channels from the same device.
     pub services: Vec<(Uuid, u8)>,
     /// Vendor ID source, vendor ID and product ID from the Device ID profile.
     pub pnp: Option<(u16, u16, u16)>,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum DiscoverySource {
+    #[default]
+    Fresh,
+    /// macOS's stored service records after SDP timed out.
+    CachedAfterTimeout,
 }
 
 impl ServiceDiscovery {
@@ -114,7 +123,7 @@ mod tests {
         let (selected, other) = (Uuid::from_u128(1), Uuid::from_u128(2));
         let mut discovery = ServiceDiscovery {
             services: vec![(other, 2), (selected, 0), (selected, 31)],
-            pnp: None,
+            ..Default::default()
         };
         assert_eq!(discovery.channel_for(selected), Err(Error::InvalidChannel));
         discovery.services.extend([(selected, 30), (selected, 30)]);

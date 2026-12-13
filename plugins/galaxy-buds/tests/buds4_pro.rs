@@ -1,0 +1,89 @@
+use bluebabel_device_contract::{
+    Availability, Battery, BatteryReading, Component, Effect, Engine, Identity, Input, NoiseTag,
+    Section,
+};
+use bluebabel_galaxy_buds::create_engine;
+
+const RECORDING: &str = include_str!("../fixtures/buds4-pro-status.txt");
+
+fn recorded_frames() -> Vec<Vec<u8>> {
+    RECORDING
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        .map(decode_hex)
+        .collect()
+}
+
+fn decode_hex(hex: &str) -> Vec<u8> {
+    let (pairs, remainder) = hex.as_bytes().as_chunks::<2>();
+    assert!(remainder.is_empty());
+    pairs
+        .iter()
+        .map(|pair| {
+            let pair = std::str::from_utf8(pair).unwrap();
+            u8::from_str_radix(pair, 16).unwrap()
+        })
+        .collect()
+}
+
+#[test]
+fn recorded_extended_status_reports_readings_and_becomes_ready_across_chunk_sizes() {
+    let stream: Vec<u8> = recorded_frames().into_iter().flatten().collect();
+    assert!(!stream.is_empty());
+
+    for chunk_size in [1, 2, 3, 7, stream.len()] {
+        let mut engine = create_engine("buds4-pro").unwrap();
+        assert!(engine.step(Input::Opened).is_empty());
+
+        let mut effects = Vec::new();
+        for chunk in stream.chunks(chunk_size) {
+            effects.extend(engine.step(Input::Received(chunk)));
+        }
+
+        let [
+            Effect::Publish(Section::Identity(identity)),
+            Effect::Publish(Section::Battery(battery)),
+            Effect::Publish(Section::Noise(noise)),
+            Effect::Ready,
+        ] = effects.as_slice()
+        else {
+            panic!("unexpected effects for chunk size {chunk_size}: {effects:?}");
+        };
+
+        assert_eq!(
+            identity,
+            &Identity {
+                model_name: Some("Galaxy Buds4 Pro".into()),
+                firmware: None,
+            }
+        );
+        assert_eq!(
+            battery,
+            &Battery {
+                availability: Availability::Available,
+                readings: vec![
+                    BatteryReading {
+                        component: Component::Left,
+                        percent: Some(85),
+                        charging: None,
+                    },
+                    BatteryReading {
+                        component: Component::Right,
+                        percent: Some(70),
+                        charging: None,
+                    },
+                ],
+            }
+        );
+        assert_eq!(noise.availability, Availability::Available);
+        assert_eq!(noise.current.as_deref(), Some("cancelling"));
+        let current = noise
+            .options
+            .iter()
+            .find(|option| option.id == "cancelling")
+            .unwrap();
+        assert_eq!(current.tag, Some(NoiseTag::Cancelling));
+        assert!(noise.options.iter().all(|option| !option.selectable));
+    }
+}

@@ -1,0 +1,10 @@
+[package]
+name = "bluebabel-galaxy-buds"
+version = "0.1.0"
+description = "Samsung Galaxy Buds status reader for BlueBabel"
+edition.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+bluebabel-device-contract = { path = "../../crates/device-contract" }

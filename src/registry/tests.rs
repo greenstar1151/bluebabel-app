@@ -90,6 +90,10 @@ fn specific_profile_requires_the_service_and_the_entire_pnp_id() {
     ];
     for pnp in pnp_cases {
         assert!(matches!(
+            registry.select_cached(&device(pnp)),
+            Selection::NoMatch
+        ));
+        assert!(matches!(
             registry.select(&device(pnp)),
             Selection::Matched(MatchedPlugin {
                 model_id: "family",
@@ -103,6 +107,33 @@ fn specific_profile_requires_the_service_and_the_entire_pnp_id() {
     };
     assert!(matches!(
         registry.select(&missing_service),
+        Selection::NoMatch
+    ));
+    assert!(matches!(
+        registry.select_cached(&missing_service),
+        Selection::NoMatch
+    ));
+}
+
+#[test]
+fn cached_selection_requires_a_unique_profile_with_matching_product_and_service() {
+    let device = device(Some(STUDIO_PNP));
+    let registry = Registry::new(&[GENERIC, EXAMPLE].map(selection_only));
+    let Selection::Matched(profile) = registry.select_cached(&device) else {
+        panic!("expected an exact match for the cached record");
+    };
+    assert_eq!(profile.model_id(), "studio");
+    assert_eq!(profile.service_uuid(), SERVICE);
+
+    let registry = Registry::new(&[EXAMPLE, RIVAL_STUDIO].map(selection_only));
+    assert!(matches!(
+        registry.select_cached(&device),
+        Selection::Ambiguous
+    ));
+
+    let registry = Registry::new(&[selection_only(GENERIC)]);
+    assert!(matches!(
+        registry.select_cached(&device),
         Selection::NoMatch
     ));
 }

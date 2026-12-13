@@ -1,6 +1,7 @@
 #import <Foundation/Foundation.h>
 #import <IOBluetooth/IOBluetooth.h>
 #import <dispatch/dispatch.h>
+#import <os/log.h>
 #include "discovery.h"
 
 typedef void (*BBPairedItem)(void *, const char *, const char *);
@@ -49,6 +50,9 @@ static BOOL basebandIsUp(IOReturn status) {
 
 @interface BBDiscovery : NSObject <IOBluetoothDeviceAsyncCallbacks> {
     NSData *_queryAddress;
+    NSData *_timedOutAddress;
+    uint32_t _sdpTimeoutMs;
+    dispatch_source_t _sdpTimer;
     BBDiscovery *_successor;
     BOOL _awaitingBaseband;
     void *_context;
@@ -57,19 +61,23 @@ static BOOL basebandIsUp(IOReturn status) {
     BBDiscoveryDone _done;
 }
 
-- (instancetype)initWithContext:(void *)context service:(BBService)service pnp:(BBPnP)pnp done:(BBDiscoveryDone)done;
+- (instancetype)initWithTimeout:(uint32_t)sdpTimeoutMs context:(void *)context service:(BBService)service pnp:(BBPnP)pnp done:(BBDiscoveryDone)done;
 - (void)start:(BluetoothDeviceAddress)address;
 - (void)cancel;
 @end
 
 // The main queue keeps each delegate alive until IOBluetooth reports completion, even after token release.
 static NSMutableDictionary<NSData *, BBDiscovery *> *pendingQueries;
+// An accepted SDP query has no cancellation API. Keep its delegate alive and avoid
+// starting another query for the same device until IOBluetooth delivers the callback.
+static NSMutableDictionary<NSData *, BBDiscovery *> *timedOutQueries;
 
 @implementation BBDiscovery
 
-- (instancetype)initWithContext:(void *)context service:(BBService)service pnp:(BBPnP)pnp done:(BBDiscoveryDone)done {
+- (instancetype)initWithTimeout:(uint32_t)sdpTimeoutMs context:(void *)context service:(BBService)service pnp:(BBPnP)pnp done:(BBDiscoveryDone)done {
     self = [super init];
     if (self) {
+        _sdpTimeoutMs = sdpTimeoutMs;
         _context = context;
         _service = service;
         _pnp = pnp;
@@ -136,9 +144,47 @@ static NSMutableDictionary<NSData *, BBDiscovery *> *pendingQueries;
 }
 
 - (void)startSDP:(IOBluetoothDevice *)device {
+    if (timedOutQueries[_queryAddress] != nil) {
+        [self finishSDP:device status:kIOReturnTimeout];
+        return;
+    }
     IOReturn status = [device performSDPQuery:self];
     if (status != kIOReturnSuccess) {
-        [self removePendingQuery];
+        [self finishSDP:device status:status];
+        return;
+    }
+
+    dispatch_source_t timer =
+        dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(timer,
+                              dispatch_time(DISPATCH_TIME_NOW, (int64_t)_sdpTimeoutMs * NSEC_PER_MSEC),
+                              DISPATCH_TIME_FOREVER, 0);
+    __weak BBDiscovery *weakSelf = self;
+    dispatch_source_set_event_handler(timer, ^{
+        BBDiscovery *request = weakSelf;
+        if (request && request->_queryAddress != nil) {
+            if (timedOutQueries == nil) {
+                timedOutQueries = [NSMutableDictionary dictionary];
+            }
+            request->_timedOutAddress = request->_queryAddress;
+            timedOutQueries[request->_timedOutAddress] = request;
+            [request finishSDP:device status:kIOReturnTimeout];
+        }
+    });
+    _sdpTimer = timer;
+    dispatch_resume(timer);
+}
+
+- (void)finishSDP:(IOBluetoothDevice *)device status:(IOReturn)status {
+    if (_sdpTimer != nil) {
+        dispatch_source_cancel(_sdpTimer);
+        _sdpTimer = nil;
+    }
+    [self removePendingQuery];
+    if (status == kIOReturnTimeout) {
+        os_log_info(OS_LOG_DEFAULT, "SDP timed out; reading cached service records");
+        [self finish:device stage:BBDiscoveryCachedSDP status:kIOReturnSuccess];
+    } else {
         [self finish:device stage:BBDiscoverySDP status:status];
     }
 }
@@ -166,9 +212,11 @@ static NSMutableDictionary<NSData *, BBDiscovery *> *pendingQueries;
 
 - (void)sdpQueryComplete:(IOBluetoothDevice *)device status:(IOReturn)status {
     dispatch_async(dispatch_get_main_queue(), ^{
-        if (self->_queryAddress != nil && !self->_awaitingBaseband) {
-            [self removePendingQuery];
-            [self finish:device stage:BBDiscoverySDP status:status];
+        if (self->_timedOutAddress != nil) {
+            [timedOutQueries removeObjectForKey:self->_timedOutAddress];
+            self->_timedOutAddress = nil;
+        } else if (self->_queryAddress != nil && !self->_awaitingBaseband) {
+            [self finishSDP:device status:status];
         }
     });
 }
@@ -248,7 +296,7 @@ static NSMutableDictionary<NSData *, BBDiscovery *> *pendingQueries;
 
 @end
 
-void *bb_discover(const char *address, void *context, BBService service, BBPnP pnp, BBDiscoveryDone done) {
+void *bb_discover(const char *address, uint32_t sdpTimeoutMs, void *context, BBService service, BBPnP pnp, BBDiscoveryDone done) {
     if (address == NULL || done == NULL) {
         return NULL;
     }
@@ -261,7 +309,8 @@ void *bb_discover(const char *address, void *context, BBService service, BBPnP p
             return NULL;
         }
 
-        BBDiscovery *request = [[BBDiscovery alloc] initWithContext:context service:service pnp:pnp done:done];
+        BBDiscovery *request = [[BBDiscovery alloc] initWithTimeout:sdpTimeoutMs context:context
+                                                           service:service pnp:pnp done:done];
         void *token = (__bridge_retained void *)request;
         dispatch_async(dispatch_get_main_queue(), ^{
             [request start:target];

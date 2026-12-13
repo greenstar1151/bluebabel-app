@@ -127,11 +127,21 @@ impl Registry {
 
     /// Selects the unique most specific match using the device's advertised services and PnP ID.
     pub fn select(&self, device: &DiscoveredDevice) -> Selection<'_> {
+        self.select_profile(device, false)
+    }
+
+    /// Cached service records require a profile with an exact PnP tuple and service UUID.
+    pub fn select_cached(&self, device: &DiscoveredDevice) -> Selection<'_> {
+        self.select_profile(device, true)
+    }
+
+    fn select_profile(&self, device: &DiscoveredDevice, require_pnp: bool) -> Selection<'_> {
         let mut selection = Selection::NoMatch;
         let mut best_rank = None;
         for (plugin_id, plugin) in &self.plugins {
             for model in &plugin.models {
-                if !device.services.contains(&model.service_uuid)
+                if (require_pnp && model.pnp.is_none())
+                    || !device.services.contains(&model.service_uuid)
                     || model.pnp.is_some_and(|pnp| device.pnp != Some(pnp))
                 {
                     continue;

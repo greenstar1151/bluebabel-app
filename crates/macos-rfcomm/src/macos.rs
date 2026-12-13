@@ -9,7 +9,7 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
 use uuid::Uuid;
 
-use super::{ChannelEvent, Error, PairedDevice, ServiceDiscovery};
+use super::{ChannelEvent, DiscoverySource, Error, PairedDevice, ServiceDiscovery};
 
 unsafe extern "C" {
     fn pthread_main_np() -> c_int;
@@ -19,6 +19,7 @@ unsafe extern "C" {
     ) -> i32;
     fn bb_discover(
         address: *const c_char,
+        sdp_timeout_ms: u32,
         context: *mut c_void,
         service: unsafe extern "C" fn(*mut c_void, *const [u8; 16], u8),
         pnp: unsafe extern "C" fn(*mut c_void, u16, u16, u16),
@@ -87,6 +88,7 @@ pub struct Discovery {
 
 impl Discovery {
     pub fn start(address: &str) -> Result<Self, Error> {
+        const SDP_TIMEOUT_MS: u32 = 5_000;
         check_main_thread()?;
         let address = native_address(address)?;
         let (send, result) = mpsc::channel();
@@ -100,6 +102,7 @@ impl Discovery {
         let handle = unsafe {
             bb_discover(
                 address.as_ptr(),
+                SDP_TIMEOUT_MS,
                 callbacks.as_ptr().cast(),
                 discovery_service,
                 discovery_pnp,
@@ -164,10 +167,15 @@ unsafe extern "C" fn discovery_pnp(context: *mut c_void, source: u16, vendor: u1
 // Discovery stages defined in native/discovery.h.
 const DISCOVERY_BASEBAND: c_int = 1;
 const DISCOVERY_SDP: c_int = 2;
+const DISCOVERY_CACHED_SDP: c_int = 3;
 
 unsafe extern "C" fn discovery_done(context: *mut c_void, stage: c_int, status: i32) {
     let callbacks = unsafe { &*context.cast::<DiscoveryCallbacks>() };
     let result = match (stage, status) {
+        (DISCOVERY_CACHED_SDP, 0) => Ok(ServiceDiscovery {
+            source: DiscoverySource::CachedAfterTimeout,
+            ..callbacks.records.take()
+        }),
         (_, 0) => Ok(callbacks.records.take()),
         (DISCOVERY_BASEBAND, _) => Err(Error::ConnectDevice(status)),
         (DISCOVERY_SDP, _) => Err(Error::ReadServices(status)),
@@ -434,9 +442,15 @@ mod tests {
         assert_eq!(
             results.try_recv(),
             Ok(Ok(ServiceDiscovery {
+                source: DiscoverySource::Fresh,
                 services: vec![(Uuid::from_u128(0x00001101_0000_1000_8000_00805f9b34fb), 7)],
                 pnp: Some((1, 0x1234, 0x5678)),
             }))
+        );
+        unsafe { discovery_done(context, DISCOVERY_CACHED_SDP, 0) };
+        assert_eq!(
+            results.try_recv().unwrap().unwrap().source,
+            DiscoverySource::CachedAfterTimeout
         );
     }
 
