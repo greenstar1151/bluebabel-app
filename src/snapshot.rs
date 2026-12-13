@@ -76,7 +76,7 @@ impl Recording<'_> {
     }
 }
 
-#[derive(Debug, Default)]
+#[derive(Clone, Debug, Default)]
 pub struct DeviceSnapshot {
     pub identity: Identity,
     pub battery: Battery,
