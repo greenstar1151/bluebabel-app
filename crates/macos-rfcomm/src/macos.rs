@@ -9,13 +9,16 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 
 use uuid::Uuid;
 
-use super::{ChannelEvent, DiscoverySource, Error, PairedDevice, ServiceDiscovery};
+use super::{
+    BluetoothAuthorization, ChannelEvent, DiscoverySource, Error, PairedDevice, ServiceDiscovery,
+};
 
 unsafe extern "C" {
     fn pthread_main_np() -> c_int;
+    fn bb_bluetooth_authorization() -> i32;
     fn bb_paired(
         context: *mut c_void,
-        item: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char),
+        item: unsafe extern "C" fn(*mut c_void, *const c_char, *const c_char, u32),
     ) -> i32;
     fn bb_discover(
         address: *const c_char,
@@ -37,6 +40,15 @@ unsafe extern "C" {
     fn bb_channel_release(handle: *mut c_void);
 }
 
+pub fn bluetooth_authorization() -> BluetoothAuthorization {
+    match unsafe { bb_bluetooth_authorization() } {
+        1 => BluetoothAuthorization::Allowed,
+        2 => BluetoothAuthorization::Denied,
+        3 => BluetoothAuthorization::Restricted,
+        _ => BluetoothAuthorization::NotDetermined,
+    }
+}
+
 pub fn paired_devices() -> Result<Vec<PairedDevice>, Error> {
     check_main_thread()?;
     let mut devices = Vec::new();
@@ -52,6 +64,7 @@ unsafe extern "C" fn paired_item(
     context: *mut c_void,
     address: *const c_char,
     name: *const c_char,
+    class_of_device: u32,
 ) {
     if address.is_null() {
         return;
@@ -65,10 +78,13 @@ unsafe extern "C" fn paired_item(
             .to_string_lossy()
             .into_owned()
     };
+    let major_class = (class_of_device >> 8) & 0x1f;
+    let class_of_device = (class_of_device != 0 && major_class != 0x1f).then_some(class_of_device);
     let devices = unsafe { &mut *context.cast::<Vec<PairedDevice>>() };
     devices.push(PairedDevice {
         address: address.into_owned(),
         name,
+        class_of_device,
     });
 }
 

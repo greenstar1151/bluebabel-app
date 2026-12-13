@@ -28,6 +28,8 @@ fn run_fixture(source: &str, test: &str) {
                 source,
                 test,
                 "-framework",
+                "CoreBluetooth",
+                "-framework",
                 "Foundation",
                 "-framework",
                 "CoreFoundation",

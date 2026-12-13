@@ -1,6 +1,9 @@
-use bluebabel_macos_rfcomm::PairedDevice;
+use bluebabel_macos_rfcomm::{BluetoothAuthorization, PairedDevice};
 use gpui_base::test_support::find;
-use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
+use gpui_kit::{
+    AnyWindowHandle, AppContext as _, KeyDownEvent, KeyUpEvent, Keystroke, TestAppContext,
+    VisualTestContext, WindowOptions,
+};
 
 use super::{DeviceView, Registry, live::Live, register_window_commands};
 
@@ -11,13 +14,22 @@ fn cmd_w_closes_after_the_focused_connection_button_disappears(cx: &mut TestAppC
         bluebabel_ui::init(cx.window_appearance(), cx);
         register_window_commands(cx);
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| DeviceView::new(None, Some(Live::new(Registry::new(&[]))), window, cx))
+            cx.new(|cx| {
+                DeviceView::new(
+                    None,
+                    Some(Live::new(Registry::new(&[]))),
+                    BluetoothAuthorization::Allowed,
+                    window,
+                    cx,
+                )
+            })
         })
         .unwrap()
     });
     let device = PairedDevice {
         name: "Headset".into(),
         address: "AA".into(),
+        class_of_device: Some(0x240418),
     };
     view.update(cx, |view, cx| {
         view.selected_address = Some(device.address.clone());
@@ -29,6 +41,7 @@ fn cmd_w_closes_after_the_focused_connection_button_disappears(cx: &mut TestAppC
         window.draw(cx).clear(cx);
     })
     .unwrap();
+    // Tab 1: Refresh button; Tab 2: Device row; Tab 3: Connect button in detail header.
     cx.simulate_keystrokes(handle, "tab tab tab");
     cx.update_window(handle, |_, window, cx| {
         window.draw(cx).clear(cx);
@@ -109,7 +122,15 @@ fn preview_window_renders_battery_and_noise_control_group(cx: &mut TestAppContex
         gpui_kit::init(cx);
         bluebabel_ui::init(cx.window_appearance(), cx);
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| DeviceView::new(Some(snapshot), None, window, cx))
+            cx.new(|cx| {
+                DeviceView::new(
+                    Some(snapshot),
+                    None,
+                    BluetoothAuthorization::NotDetermined,
+                    window,
+                    cx,
+                )
+            })
         })
         .unwrap()
     });
@@ -128,6 +149,163 @@ fn preview_window_renders_battery_and_noise_control_group(cx: &mut TestAppContex
             .find(|node| node.label() == Some("Off"))
             .expect("Off radio segment should be rendered");
         assert_eq!(off.checked(), Some(false));
+    })
+    .unwrap();
+}
+
+fn press_key(cx: &mut TestAppContext, handle: AnyWindowHandle, key: &str) {
+    let keystroke = cx.update(|cx| Keystroke::parse_with_os(key, cx.platform_info().os).unwrap());
+    let mut visual = VisualTestContext::from_window(handle, cx);
+    visual.simulate_event(KeyDownEvent {
+        keystroke: keystroke.clone(),
+        is_held: false,
+        prefer_character_input: false,
+    });
+    visual.simulate_event(KeyUpEvent { keystroke });
+    visual.update(|window, cx| {
+        window.draw(cx).clear(cx);
+    });
+}
+
+#[gpui_kit::test]
+fn keyboard_selects_devices_and_expands_other_devices(cx: &mut TestAppContext) {
+    let (handle, view) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        bluebabel_ui::init(cx.window_appearance(), cx);
+        register_window_commands(cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| {
+                DeviceView::new(
+                    None,
+                    Some(Live::new(Registry::new(&[]))),
+                    BluetoothAuthorization::Allowed,
+                    window,
+                    cx,
+                )
+            })
+        })
+        .unwrap()
+    });
+    let devices = vec![
+        PairedDevice {
+            name: "Alpha Headset".into(),
+            address: "AA".into(),
+            class_of_device: Some(0x240418),
+        },
+        PairedDevice {
+            name: "Beta Earbuds".into(),
+            address: "BB".into(),
+            class_of_device: Some(0x240418),
+        },
+        PairedDevice {
+            name: "Magic Keyboard".into(),
+            address: "CC".into(),
+            class_of_device: Some(0x002540),
+        },
+    ];
+    view.update(cx, |view, cx| {
+        view.selected_address = Some("AA".into());
+        view.paired = Some(Ok(devices));
+        cx.notify();
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.activate_window();
+        window.draw(cx).clear(cx);
+    })
+    .unwrap();
+
+    // Tab 1: Refresh, Tab 2: Alpha Headset, Tab 3: Beta Earbuds.
+    press_key(cx, handle, "tab");
+    press_key(cx, handle, "tab");
+    press_key(cx, handle, "tab");
+    cx.update_window(handle, |_, window, _| {
+        assert_eq!(
+            find(window, &[], &"device-row-BB".into())
+                .unwrap()
+                .focused(),
+            Some(true)
+        );
+    })
+    .unwrap();
+    press_key(cx, handle, "enter");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.selected_address.clone()),
+        Some("BB".into())
+    );
+
+    // Tab 4: Other devices toggle -> Space expands the group.
+    press_key(cx, handle, "tab");
+    cx.update_window(handle, |_, window, _| {
+        let toggle = find(window, &[], &"toggle-other-devices".into()).unwrap();
+        assert_eq!(toggle.focused(), Some(true));
+        assert_eq!(toggle.expanded(), Some(false));
+    })
+    .unwrap();
+    press_key(cx, handle, "space");
+    cx.update_window(handle, |_, window, _| {
+        let toggle = find(window, &[], &"toggle-other-devices".into()).unwrap();
+        assert_eq!(toggle.expanded(), Some(true));
+        assert!(find(window, &[], &"device-row-CC".into()).is_some());
+    })
+    .unwrap();
+    assert!(view.read_with(cx, |view, _| view.show_other_devices));
+
+    // Tab 5: Magic Keyboard row -> Enter selects it.
+    press_key(cx, handle, "tab");
+    cx.update_window(handle, |_, window, _| {
+        assert_eq!(
+            find(window, &[], &"device-row-CC".into())
+                .unwrap()
+                .focused(),
+            Some(true)
+        );
+    })
+    .unwrap();
+    press_key(cx, handle, "enter");
+    assert_eq!(
+        view.read_with(cx, |view, _| view.selected_address.clone()),
+        Some("CC".into())
+    );
+}
+
+#[gpui_kit::test]
+fn denied_authorization_keeps_permission_recovery_visible(cx: &mut TestAppContext) {
+    let (handle, view) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        bluebabel_ui::init(cx.window_appearance(), cx);
+        register_window_commands(cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| {
+                DeviceView::new(
+                    None,
+                    Some(Live::new(Registry::new(&[]))),
+                    BluetoothAuthorization::Denied,
+                    window,
+                    cx,
+                )
+            })
+        })
+        .unwrap()
+    });
+    view.update(cx, |view, cx| {
+        view.paired = Some(Ok(Vec::new()));
+        cx.notify();
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(find(window, &[], &"open-privacy-settings".into()).is_some());
+        assert!(find(window, &[], &"bluetooth-heading".into()).is_none());
+    })
+    .unwrap();
+
+    view.update(cx, |view, cx| {
+        view.authorization = BluetoothAuthorization::Restricted;
+        cx.notify();
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.draw(cx).clear(cx);
+        assert!(find(window, &[], &"open-privacy-settings".into()).is_some());
+        assert!(find(window, &[], &"bluetooth-heading".into()).is_none());
     })
     .unwrap();
 }

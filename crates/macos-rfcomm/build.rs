@@ -15,6 +15,7 @@ fn main() {
         .flag("-fobjc-arc")
         .flag("-fblocks")
         .compile("bluebabel_rfcomm");
+    println!("cargo:rustc-link-lib=framework=CoreBluetooth");
     println!("cargo:rustc-link-lib=framework=Foundation");
     println!("cargo:rustc-link-lib=framework=IOBluetooth");
     println!("cargo:rustc-link-lib=objc");

@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::fmt;
 use std::io;
 use std::num::NonZeroU32;
@@ -37,10 +38,10 @@ impl fmt::Display for ConnectionOutcome {
             Self::Closed(CloseReason::HostStop | CloseReason::Disconnected) => {
                 f.write_str("Disconnected")
             }
-            Self::Closed(CloseReason::EngineEnd) => f.write_str("Device session ended"),
-            Self::Closed(CloseReason::IoError) => f.write_str("Bluetooth connection failed"),
+            Self::Closed(CloseReason::EngineEnd) => f.write_str("Connection ended"),
+            Self::Closed(CloseReason::IoError) => f.write_str("Connection lost"),
             Self::Failed(message) => f.write_str(message),
-            Self::TimedOut => f.write_str("Bluetooth connection timed out"),
+            Self::TimedOut => f.write_str("Connection timed out"),
         }
     }
 }
@@ -102,7 +103,7 @@ pub struct Live {
     registry: Registry,
     state: State,
     device: Option<PairedDevice>,
-    stale_snapshot: Option<(String, DeviceSnapshot)>,
+    stale_snapshots: HashMap<String, DeviceSnapshot>,
     connection_outcome: Option<ConnectionOutcome>,
     request: Option<ModeRequest>,
     mode_outcome: Option<RequestOutcome>,
@@ -116,7 +117,7 @@ impl Live {
             registry,
             state: State::Idle,
             device: None,
-            stale_snapshot: None,
+            stale_snapshots: HashMap::new(),
             connection_outcome: None,
             request: None,
             mode_outcome: None,
@@ -135,12 +136,25 @@ impl Live {
         }
     }
 
-    pub fn device(&self) -> Option<&PairedDevice> {
-        self.device.as_ref()
+    pub fn active_address(&self) -> Option<&str> {
+        self.device.as_ref().map(|device| device.address.as_str())
     }
 
-    pub fn snapshot(&self) -> Option<&DeviceSnapshot> {
-        self.current_snapshot().or_else(|| self.cached_snapshot())
+    pub fn phase_for(&self, address: &str) -> Phase {
+        if self.active_address() == Some(address) {
+            self.phase()
+        } else {
+            Phase::Idle
+        }
+    }
+
+    pub fn snapshot_for(&self, address: &str) -> Option<&DeviceSnapshot> {
+        if self.active_address() == Some(address) {
+            self.current_snapshot()
+                .or_else(|| self.stale_snapshots.get(address))
+        } else {
+            self.stale_snapshots.get(address)
+        }
     }
 
     fn current_snapshot(&self) -> Option<&DeviceSnapshot> {
@@ -150,17 +164,20 @@ impl Live {
         session.published_snapshot()
     }
 
-    fn cached_snapshot(&self) -> Option<&DeviceSnapshot> {
-        let (address, snapshot) = self.stale_snapshot.as_ref()?;
-        (address == &self.device.as_ref()?.address).then_some(snapshot)
+    pub fn has_cached_snapshot(&self, address: &str) -> bool {
+        self.stale_snapshots.contains_key(address)
     }
 
-    pub fn snapshot_is_stale(&self) -> bool {
-        self.current_snapshot().is_none() && self.cached_snapshot().is_some()
+    pub fn snapshot_is_stale_for(&self, address: &str) -> bool {
+        let is_live_current =
+            self.active_address() == Some(address) && self.current_snapshot().is_some();
+        !is_live_current && self.stale_snapshots.contains_key(address)
     }
 
-    pub fn connection_outcome(&self) -> Option<&ConnectionOutcome> {
-        self.connection_outcome.as_ref()
+    pub fn connection_outcome_for(&self, address: &str) -> Option<&ConnectionOutcome> {
+        (self.active_address() == Some(address))
+            .then_some(self.connection_outcome.as_ref())
+            .flatten()
     }
 
     pub fn pending_label(&self) -> Option<&str> {
@@ -179,8 +196,24 @@ impl Live {
         )
     }
 
+    pub fn pending_label_for(&self, address: &str) -> Option<&str> {
+        (self.active_address() == Some(address))
+            .then(|| self.pending_label())
+            .flatten()
+    }
+
     pub fn mode_outcome(&self) -> Option<RequestOutcome> {
         self.mode_outcome
+    }
+
+    pub fn mode_outcome_for(&self, address: &str) -> Option<RequestOutcome> {
+        (self.active_address() == Some(address))
+            .then_some(self.mode_outcome)
+            .flatten()
+    }
+
+    pub fn clear_mode_outcome(&mut self) {
+        self.mode_outcome = None;
     }
 
     pub fn connect(&mut self, device: &PairedDevice) {
@@ -442,17 +475,13 @@ impl Live {
         if session.published_snapshot().is_none() {
             return;
         }
-        let address = &self.device.as_ref().expect("device for session").address;
-        if self
-            .stale_snapshot
+        let address = self
+            .device
             .as_ref()
-            .is_some_and(|(cached_address, _)| cached_address != address)
-        {
-            self.stale_snapshot = None;
-        }
-        let (_, history) = self
-            .stale_snapshot
-            .get_or_insert_with(|| (address.clone(), DeviceSnapshot::default()));
+            .expect("device for session")
+            .address
+            .clone();
+        let history = self.stale_snapshots.entry(address).or_default();
         session.merge_publications(history);
     }
 }
@@ -482,7 +511,7 @@ fn select_channel(
             .channel_for(profile.service_uuid())
             .map_err(|_| match discovery.source {
                 DiscoverySource::Fresh => ConnectionOutcome::Failed(
-                    "The matched service has no unique RFCOMM channel".into(),
+                    "Couldn’t find a control channel on this device".into(),
                 ),
                 DiscoverySource::CachedAfterTimeout => ConnectionOutcome::TimedOut,
             })?;
@@ -507,10 +536,10 @@ fn matched_profile(selection: Selection<'_>) -> Result<MatchedPlugin<'_>, Connec
     match selection {
         Selection::Matched(profile) => Ok(profile),
         Selection::NoMatch => Err(ConnectionOutcome::Failed(
-            "No plugin matches this device".into(),
+            "This device isn’t supported yet".into(),
         )),
         Selection::Ambiguous => Err(ConnectionOutcome::Failed(
-            "Multiple plugin profiles match this device".into(),
+            "Couldn’t identify this device".into(),
         )),
     }
 }
@@ -619,7 +648,7 @@ service_uuid = "234d4b93-033e-4d3c-a8d9-cfc629f688e1"
 
         live.disconnect();
         assert!(!live.drive(current, Trigger::Timer));
-        assert!(live.connection_outcome().is_none());
+        assert!(live.connection_outcome.is_none());
     }
 
     #[test]
@@ -645,6 +674,7 @@ service_uuid = "234d4b93-033e-4d3c-a8d9-cfc629f688e1"
         live.device = Some(PairedDevice {
             name: "Headset".into(),
             address: "first".into(),
+            class_of_device: Some(0x240418),
         });
         let reading = BatteryReading {
             component: Component::Headset,
@@ -669,8 +699,11 @@ service_uuid = "234d4b93-033e-4d3c-a8d9-cfc629f688e1"
             Effect::Publish(Section::Noise(noise.clone())),
         ]));
         live.remember_session(closed_session(vec![]));
-        assert!(live.snapshot_is_stale());
-        assert_eq!(live.snapshot().unwrap().battery.readings, [reading]);
+        assert!(live.snapshot_is_stale_for("first"));
+        assert_eq!(
+            live.snapshot_for("first").unwrap().battery.readings,
+            [reading]
+        );
 
         let identity = Identity {
             model_name: Some("Headset One".into()),
@@ -679,24 +712,25 @@ service_uuid = "234d4b93-033e-4d3c-a8d9-cfc629f688e1"
         live.remember_session(closed_session(vec![Effect::Publish(Section::Identity(
             identity.clone(),
         ))]));
-        let snapshot = live.snapshot().unwrap();
+        let snapshot = live.snapshot_for("first").unwrap();
         assert_eq!(snapshot.identity, identity);
         assert_eq!(snapshot.battery.readings, [reading]);
         assert_eq!(snapshot.noise, noise);
-        assert!(live.snapshot_is_stale());
+        assert!(live.snapshot_is_stale_for("first"));
         assert_eq!(live.set_mode("quiet"), Err(RequestError::NotReady));
 
         live.remember_session(closed_session(vec![Effect::Publish(Section::Battery(
             Battery::default(),
         ))]));
-        let snapshot = live.snapshot().unwrap();
+        let snapshot = live.snapshot_for("first").unwrap();
         assert_eq!(snapshot.battery, Battery::default());
         assert_eq!(snapshot.identity, identity);
         assert_eq!(snapshot.noise, noise);
 
         live.device.as_mut().unwrap().address = "second".into();
-        assert!(live.snapshot().is_none());
-        assert!(!live.snapshot_is_stale());
+        assert!(live.snapshot_for("second").is_none());
+        assert!(!live.snapshot_is_stale_for("second"));
+        assert!(live.snapshot_is_stale_for("first"));
         let second_identity = Identity {
             model_name: Some("Headset Two".into()),
             firmware: None,
@@ -704,9 +738,10 @@ service_uuid = "234d4b93-033e-4d3c-a8d9-cfc629f688e1"
         live.remember_session(closed_session(vec![Effect::Publish(Section::Identity(
             second_identity.clone(),
         ))]));
-        let snapshot = live.snapshot().unwrap();
+        let snapshot = live.snapshot_for("second").unwrap();
         assert_eq!(snapshot.identity, second_identity);
         assert_eq!(snapshot.battery, Battery::default());
         assert_eq!(snapshot.noise, Noise::default());
+        assert_eq!(live.snapshot_for("first").unwrap().identity, identity);
     }
 }

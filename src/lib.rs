@@ -1,3 +1,4 @@
+mod icons;
 #[cfg(target_os = "macos")]
 mod live;
 #[cfg(target_os = "macos")]
@@ -8,19 +9,26 @@ mod snapshot;
 
 use std::error::Error;
 use std::io::{self, Write};
+#[cfg(target_os = "macos")]
+use std::time::Duration;
 
 use bluebabel_device_contract::{Availability, Component};
 use bluebabel_ui::{
     ActiveTheme, Battery, BatteryRow, ButtonGroup, ControlSize, Segment, SegmentWidth, Space,
     Surface, Text, TextWeight, Theme,
 };
+#[cfg(target_os = "macos")]
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
+use icons::{Icon, status_mark};
 use registry::{Registration, Registry};
 pub use snapshot::{DeviceSnapshot, Recording};
 
 #[cfg(target_os = "macos")]
-gpui_kit::actions!(bluebabel, [Quit, CloseWindow]);
+gpui_kit::actions!(
+    bluebabel,
+    [Quit, CloseWindow, RefreshDevices, CancelConnect]
+);
 
 struct DeviceView {
     recording: Option<DeviceSnapshot>,
@@ -28,17 +36,24 @@ struct DeviceView {
     #[cfg(target_os = "macos")]
     live: Option<live::Live>,
     #[cfg(target_os = "macos")]
+    authorization: bluebabel_macos_rfcomm::BluetoothAuthorization,
+    #[cfg(target_os = "macos")]
     paired: Option<Result<Vec<bluebabel_macos_rfcomm::PairedDevice>, String>>,
     #[cfg(target_os = "macos")]
     selected_address: Option<String>,
     #[cfg(target_os = "macos")]
+    show_other_devices: bool,
+    #[cfg(target_os = "macos")]
     wait_task: Option<Task<()>>,
+    #[cfg(target_os = "macos")]
+    confirm_fade_task: Option<Task<()>>,
 }
 
 impl DeviceView {
     fn new(
         recording: Option<DeviceSnapshot>,
         #[cfg(target_os = "macos")] live: Option<live::Live>,
+        #[cfg(target_os = "macos")] authorization: bluebabel_macos_rfcomm::BluetoothAuthorization,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -56,24 +71,23 @@ impl DeviceView {
             #[cfg(target_os = "macos")]
             live,
             #[cfg(target_os = "macos")]
+            authorization,
+            #[cfg(target_os = "macos")]
             paired: None,
             #[cfg(target_os = "macos")]
             selected_address: None,
             #[cfg(target_os = "macos")]
+            show_other_devices: false,
+            #[cfg(target_os = "macos")]
             wait_task: None,
+            #[cfg(target_os = "macos")]
+            confirm_fade_task: None,
         }
-    }
-
-    fn snapshot(&self) -> Option<&DeviceSnapshot> {
-        #[cfg(target_os = "macos")]
-        if let Some(live) = &self.live {
-            return live.snapshot();
-        }
-        self.recording.as_ref()
     }
 
     #[cfg(target_os = "macos")]
     fn schedule_live(&mut self, cx: &mut Context<Self>) {
+        self.sync_confirm_fade(cx);
         self.wait_task = self
             .live
             .as_mut()
@@ -116,20 +130,47 @@ impl DeviceView {
         cx.notify();
     }
 
+    #[cfg(target_os = "macos")]
+    fn sync_confirm_fade(&mut self, cx: &mut Context<Self>) {
+        use bluebabel_device_contract::WriteOutcome;
+        use session::RequestOutcome;
+
+        let confirmed = self.live.as_ref().is_some_and(|live| {
+            live.mode_outcome() == Some(RequestOutcome::Engine(WriteOutcome::Confirmed))
+        });
+        if confirmed {
+            if self.confirm_fade_task.is_none() {
+                self.confirm_fade_task = Some(cx.spawn(async move |view, cx| {
+                    cx.background_executor()
+                        .timer(Duration::from_millis(1_600))
+                        .await;
+                    let _ = view.update(cx, |view, cx| {
+                        view.confirm_fade_task = None;
+                        if let Some(live) = &mut view.live
+                            && live.mode_outcome()
+                                == Some(RequestOutcome::Engine(WriteOutcome::Confirmed))
+                        {
+                            live.clear_mode_outcome();
+                            cx.notify();
+                        }
+                    });
+                }));
+            }
+        } else {
+            self.confirm_fade_task = None;
+        }
+    }
+
     fn render_preview_header(
         &self,
         device: Option<&DeviceSnapshot>,
         cx: &Context<Self>,
     ) -> Surface {
-        let theme = cx.theme();
+        let theme = *cx.theme();
         let palette = theme.palette();
         let name = device
             .and_then(|snapshot| snapshot.identity.model_name.as_deref())
             .unwrap_or("Unknown device");
-        let subtitle = match device.and_then(|snapshot| snapshot.identity.firmware.as_deref()) {
-            Some(firmware) => format!("Recorded session · Firmware {firmware}"),
-            None => "Recorded session".to_owned(),
-        };
         Surface::new().flex().flex_col().child(
             div()
                 .flex()
@@ -144,7 +185,12 @@ impl DeviceView {
                         .flex_col()
                         .gap(theme.space(Space::ExtraSmall))
                         .child(Text::heading(name.to_owned()).id("device-name").wrap())
-                        .child(Text::body(subtitle).id("data-source").muted().wrap()),
+                        .child(
+                            Text::body("Sample session")
+                                .id("data-source")
+                                .muted()
+                                .wrap(),
+                        ),
                 )
                 .child(
                     div()
@@ -165,13 +211,9 @@ impl DeviceView {
         stale: bool,
         cx: &Context<Self>,
     ) -> Surface {
-        let theme = cx.theme();
+        let theme = *cx.theme();
+        let palette = theme.palette();
         let readings = &device.battery.readings;
-        let heading = if stale {
-            "Last known battery"
-        } else {
-            "Battery"
-        };
         let body = if readings.is_empty() {
             div()
                 .flex()
@@ -185,7 +227,7 @@ impl DeviceView {
                         .full_width(),
                 )
                 .child(
-                    Text::label("Not reported yet")
+                    Text::label("Waiting for battery level")
                         .id("battery-unavailable")
                         .muted(),
                 )
@@ -213,6 +255,18 @@ impl DeviceView {
                 .into_any_element()
         };
 
+        let stale_mark = stale.then(|| {
+            status_mark(
+                "battery-stale",
+                Icon::History,
+                "Last known battery",
+                palette.on_surface_muted,
+                Some(palette.surface_raised),
+                None,
+                false,
+            )
+        });
+
         Surface::new()
             .flex()
             .flex_col()
@@ -222,9 +276,10 @@ impl DeviceView {
                     .flex()
                     .items_center()
                     .justify_between()
+                    .min_h(px(28.))
                     .gap(theme.space(Space::Small))
-                    .child(Text::title(heading).id("battery-heading"))
-                    .when(stale, |row| row.child(status_pill("Stale", theme))),
+                    .child(Text::title("Battery").id("battery-heading"))
+                    .children(stale_mark),
             )
             .child(body)
     }
@@ -233,38 +288,47 @@ impl DeviceView {
         &self,
         device: &DeviceSnapshot,
         stale: bool,
+        #[cfg(target_os = "macos")] address: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Surface {
         let theme = *cx.theme();
         let options = &device.noise.options;
         let available = device.noise.availability == Availability::Available && !options.is_empty();
-        let has_selectable = options.iter().any(|option| option.selectable);
 
         #[cfg(target_os = "macos")]
-        let (can_write, group_disabled, footer) = self.noise_interaction(device, stale, cx);
+        let (can_write, group_disabled, trailing_mark) =
+            self.noise_interaction(device, stale, address, cx);
         #[cfg(not(target_os = "macos"))]
-        let (can_write, group_disabled, footer): (bool, bool, Option<AnyElement>) = (
-            false,
-            stale,
-            available.then(|| {
-                Text::label("Captured from the bundled headset recording.")
-                    .id("noise-request-status")
-                    .muted()
-                    .wrap()
+        let (can_write, group_disabled, trailing_mark): (bool, bool, Option<AnyElement>) = {
+            let palette = theme.palette();
+            (
+                false,
+                stale,
+                available.then(|| {
+                    status_mark(
+                        "noise-status",
+                        Icon::ViewOnly,
+                        "View only",
+                        palette.on_surface_muted,
+                        Some(palette.surface_raised),
+                        None,
+                        false,
+                    )
                     .into_any_element()
-            }),
-        );
+                }),
+            )
+        };
 
-        let badge = if available && !has_selectable {
-            Some(status_pill("Read-only", &theme))
+        let control_size = if options.len() <= 3 {
+            ControlSize::Regular
         } else {
-            None
+            ControlSize::Compact
         };
 
         let body = if available {
             let group = ButtonGroup::new("noise-control-group")
                 .accessibility_label("Noise control")
-                .size(ControlSize::Compact)
+                .size(control_size)
                 .segment_width(SegmentWidth::Content)
                 .full_width()
                 .segments(options.iter().map(|option| {
@@ -298,72 +362,53 @@ impl DeviceView {
                     .flex()
                     .items_center()
                     .justify_between()
+                    .min_h(px(28.))
                     .gap(theme.space(Space::Small))
                     .child(Text::title("Noise control").id("noise-heading"))
-                    .children(badge),
+                    .children(trailing_mark),
             )
             .child(body)
-            .children(footer)
     }
-}
 
-pub(crate) fn status_pill(label: &'static str, theme: &Theme) -> Div {
-    let palette = theme.palette();
-    div()
-        .flex_none()
-        .rounded_full()
-        .bg(palette.surface_raised)
-        .px(theme.space(Space::Small))
-        .py(px(2.))
-        .child(Text::label(label).weight(TextWeight::Medium).muted())
-}
+    fn render_firmware_footnote(&self, device: &DeviceSnapshot) -> Option<AnyElement> {
+        let firmware = device.identity.firmware.as_deref()?;
+        Some(
+            div()
+                .px(px(4.))
+                .child(Text::label(format!("Firmware {firmware}")).muted())
+                .into_any_element(),
+        )
+    }
 
-impl Render for DeviceView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
-        let snapshot = self.snapshot().cloned();
-        #[cfg(target_os = "macos")]
-        let stale = self
-            .live
-            .as_ref()
-            .is_some_and(live::Live::snapshot_is_stale);
-        #[cfg(not(target_os = "macos"))]
-        let stale = false;
-
-        #[cfg(target_os = "macos")]
-        let (header, footer_controls) = if self.live.is_some() {
-            (
-                self.render_live_header(snapshot.as_ref(), cx),
-                self.render_device_switcher(cx),
-            )
-        } else {
-            (self.render_preview_header(snapshot.as_ref(), cx), None)
-        };
-        #[cfg(not(target_os = "macos"))]
-        let (header, footer_controls): (Surface, Option<AnyElement>) =
-            (self.render_preview_header(snapshot.as_ref(), cx), None);
-
+    fn render_preview_body(&self, cx: &mut Context<Self>) -> AnyElement {
+        let theme = *cx.theme();
+        let snapshot = self.recording.clone();
+        let header = self.render_preview_header(snapshot.as_ref(), cx);
         let battery_card = snapshot
             .as_ref()
-            .map(|device| self.render_battery_card(device, stale, cx));
-        let noise_card = snapshot
+            .map(|device| self.render_battery_card(device, false, cx));
+        let noise_card = snapshot.as_ref().map(|device| {
+            self.render_noise_card(
+                device,
+                false,
+                #[cfg(target_os = "macos")]
+                None,
+                cx,
+            )
+        });
+        let firmware = snapshot
             .as_ref()
-            .map(|device| self.render_noise_card(device, stale, cx));
-
-        let theme = *cx.theme();
-        let palette = theme.palette();
-        let root = div().id("device-window").track_focus(&self.focus);
-        #[cfg(target_os = "macos")]
-        let root = root.on_action(|_: &CloseWindow, window, _| window.remove_window());
+            .and_then(|device| self.render_firmware_footnote(device));
         let top_inset = if cfg!(target_os = "macos") {
             px(40.)
         } else {
             theme.space(Space::ExtraLarge)
         };
 
-        root.size_full()
+        div()
+            .id("preview-scroll")
+            .size_full()
             .overflow_y_scroll()
-            .bg(palette.background)
-            .text_color(palette.on_surface)
             .px(theme.space(Space::ExtraLarge))
             .pt(top_inset)
             .pb(theme.space(Space::ExtraLarge))
@@ -377,8 +422,58 @@ impl Render for DeviceView {
                     .child(header)
                     .children(battery_card)
                     .children(noise_card)
-                    .children(footer_controls),
+                    .children(firmware),
             )
+            .into_any_element()
+    }
+}
+
+impl Render for DeviceView {
+    fn render(
+        &mut self,
+        #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
+        let theme = *cx.theme();
+        let palette = theme.palette();
+
+        #[cfg(target_os = "macos")]
+        let body = if self.live.is_some() {
+            self.render_live_workspace(window, cx)
+        } else {
+            self.render_preview_body(cx)
+        };
+        #[cfg(not(target_os = "macos"))]
+        let body = self.render_preview_body(cx);
+
+        let root = div()
+            .id("device-window")
+            .track_focus(&self.focus)
+            .size_full()
+            .bg(palette.background)
+            .text_color(palette.on_surface);
+
+        #[cfg(target_os = "macos")]
+        let root = root
+            .on_action(|_: &CloseWindow, window, _| window.remove_window())
+            .on_action(cx.listener(|view, _: &RefreshDevices, _, cx| {
+                if view.live.is_some() {
+                    view.load_paired_devices(cx);
+                }
+            }))
+            .on_action(cx.listener(|view, _: &CancelConnect, _, cx| {
+                if let Some(live) = &mut view.live
+                    && matches!(
+                        live.phase(),
+                        live::Phase::Discovering | live::Phase::Opening | live::Phase::Initializing
+                    )
+                {
+                    live.disconnect();
+                    view.schedule_live(cx);
+                }
+            }));
+
+        root.child(body)
     }
 }
 
@@ -401,52 +496,75 @@ pub fn run(plugins: &[Registration], recording: Recording<'_>) -> Result<(), Box
     let recording = (!bundled)
         .then(|| recording.replay(&registry))
         .transpose()?;
-    gpui_kit::application().run(move |cx| {
-        gpui_kit::init(cx);
-        bluebabel_ui::init(cx.window_appearance(), cx);
-        #[cfg(target_os = "macos")]
-        register_window_commands(cx);
-        #[cfg(target_os = "macos")]
-        let titlebar = Some(TitlebarOptions {
-            title: Some("BlueBabel".into()),
-            appears_transparent: true,
-            traffic_light_position: Some(point(px(16.), px(14.))),
-        });
-        #[cfg(not(target_os = "macos"))]
-        let titlebar = Some(TitlebarOptions {
-            title: Some("BlueBabel".into()),
-            ..Default::default()
-        });
-        let options = WindowOptions {
-            window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-                None,
-                size(px(480.), px(if bundled { 560. } else { 420. })),
-                cx,
-            ))),
-            window_min_size: Some(size(px(380.), px(320.))),
-            titlebar,
-            ..Default::default()
-        };
-        gpui_kit::open_window(options, cx, |window, cx| {
-            cx.new(|cx| {
-                DeviceView::new(
-                    recording,
-                    #[cfg(target_os = "macos")]
-                    bundled.then(|| live::Live::new(registry)),
-                    window,
+    gpui_kit::application()
+        .with_assets(icons::Assets)
+        .run(move |cx| {
+            gpui_kit::init(cx);
+            bluebabel_ui::init(cx.window_appearance(), cx);
+            #[cfg(target_os = "macos")]
+            register_window_commands(cx);
+            #[cfg(target_os = "macos")]
+            let titlebar = Some(TitlebarOptions {
+                title: Some("BlueBabel".into()),
+                appears_transparent: true,
+                traffic_light_position: Some(point(px(16.), px(14.))),
+            });
+            #[cfg(not(target_os = "macos"))]
+            let titlebar = Some(TitlebarOptions {
+                title: Some("BlueBabel".into()),
+                ..Default::default()
+            });
+            let (default_size, min_size) = if bundled {
+                (size(px(760.), px(540.)), size(px(620.), px(400.)))
+            } else {
+                (size(px(480.), px(420.)), size(px(380.), px(320.)))
+            };
+            let options = WindowOptions {
+                window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+                    None,
+                    default_size,
                     cx,
-                )
+                ))),
+                window_min_size: Some(min_size),
+                titlebar,
+                ..Default::default()
+            };
+            gpui_kit::open_window(options, cx, |window, cx| {
+                cx.new(|cx| {
+                    #[cfg(target_os = "macos")]
+                    let authorization = if bundled {
+                        bluebabel_macos_rfcomm::bluetooth_authorization()
+                    } else {
+                        bluebabel_macos_rfcomm::BluetoothAuthorization::NotDetermined
+                    };
+                    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+                    let mut view = DeviceView::new(
+                        recording,
+                        #[cfg(target_os = "macos")]
+                        bundled.then(|| live::Live::new(registry)),
+                        #[cfg(target_os = "macos")]
+                        authorization,
+                        window,
+                        cx,
+                    );
+                    #[cfg(target_os = "macos")]
+                    if bundled
+                        && authorization == bluebabel_macos_rfcomm::BluetoothAuthorization::Allowed
+                    {
+                        view.load_paired_devices(cx);
+                    }
+                    view
+                })
             })
-        })
-        .expect("failed to open the BlueBabel window");
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-        cx.activate(true);
-    });
+            .expect("failed to open the BlueBabel window");
+            cx.on_window_closed(|cx, _| {
+                if cx.windows().is_empty() {
+                    cx.quit();
+                }
+            })
+            .detach();
+            cx.activate(true);
+        });
     Ok(())
 }
 
@@ -456,10 +574,15 @@ fn register_window_commands(cx: &mut App) {
     cx.bind_keys([
         KeyBinding::new("cmd-q", Quit, None),
         KeyBinding::new("cmd-w", CloseWindow, None),
+        KeyBinding::new("cmd-r", RefreshDevices, None),
+        KeyBinding::new("escape", CancelConnect, None),
     ]);
     cx.set_menus([
         Menu::new("BlueBabel").items([MenuItem::action("Quit BlueBabel", Quit)]),
-        Menu::new("File").items([MenuItem::action("Close Window", CloseWindow)]),
+        Menu::new("File").items([
+            MenuItem::action("Refresh Devices", RefreshDevices),
+            MenuItem::action("Close Window", CloseWindow),
+        ]),
     ]);
 }
 

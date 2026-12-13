@@ -1,10 +1,25 @@
+#import <CoreBluetooth/CoreBluetooth.h>
 #import <Foundation/Foundation.h>
 #import <IOBluetooth/IOBluetooth.h>
 #import <dispatch/dispatch.h>
 #import <os/log.h>
 #include "discovery.h"
 
-typedef void (*BBPairedItem)(void *, const char *, const char *);
+int32_t bb_bluetooth_authorization(void) {
+    switch (CBManager.authorization) {
+    case CBManagerAuthorizationAllowedAlways:
+        return 1;
+    case CBManagerAuthorizationDenied:
+        return 2;
+    case CBManagerAuthorizationRestricted:
+        return 3;
+    case CBManagerAuthorizationNotDetermined:
+    default:
+        return 0;
+    }
+}
+
+typedef void (*BBPairedItem)(void *, const char *, const char *, uint32_t);
 
 int32_t bb_paired(void *context, BBPairedItem item) {
     if (item == NULL) {
@@ -22,7 +37,7 @@ int32_t bb_paired(void *context, BBPairedItem item) {
                 continue;
             }
             [seen addObject:address];
-            item(context, address.UTF8String, device.name.UTF8String);
+            item(context, address.UTF8String, device.name.UTF8String, device.classOfDevice);
         }
     }
     return kIOReturnSuccess;

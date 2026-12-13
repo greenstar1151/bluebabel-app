@@ -81,7 +81,7 @@ pub use button_group::{ButtonGroup, Segment, SegmentWidth};
 pub use feedback::{ConfirmDialog, Snackbar};
 pub use filter_chip::FilterChip;
 pub use list_item::ListItem;
-pub use loading_indicator::LoadingIndicator;
+pub use loading_indicator::{IndicatorSize, LoadingIndicator};
 pub use menu::{Menu, MenuItem};
 pub use popover::Popover;
 pub use search_field::{SearchEvent, SearchField, SearchState};
@@ -113,10 +113,10 @@ pub use virtual_list::VirtualList;
 pub mod prelude {
     pub use crate::{
         ActiveTheme, Appearance, Battery, BatteryReading, BatteryResolution, BatteryRow, Button,
-        ButtonGroup, ButtonVariant, ConfirmDialog, ControlSize, FilterChip, ListItem,
-        LoadingIndicator, Menu, MenuItem, Popover, Radius, SearchEvent, SearchField, SearchState,
-        Segment, SegmentWidth, Select, SelectOption, SettingRow, Slider, Snackbar, Space,
-        SplitButton, Surface, Switch, Text, TextRole, TextWeight, Theme, Toolbar, Tooltip,
+        ButtonGroup, ButtonVariant, ConfirmDialog, ControlSize, FilterChip, IndicatorSize,
+        ListItem, LoadingIndicator, Menu, MenuItem, Popover, Radius, SearchEvent, SearchField,
+        SearchState, Segment, SegmentWidth, Select, SelectOption, SettingRow, Slider, Snackbar,
+        Space, SplitButton, Surface, Switch, Text, TextRole, TextWeight, Theme, Toolbar, Tooltip,
         VirtualList,
     };
 }
