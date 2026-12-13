@@ -77,6 +77,47 @@ mod tests {
     }
 
     #[test]
+    fn galaxy_session_stays_unready_until_first_observation_and_rejects_mode_writes() {
+        use bluebabel_app::session::RequestError;
+
+        let registry = Registry::new(PLUGINS);
+        let device = toml::from_str(BUDS4_PRO.discovery).unwrap();
+        let Selection::Matched(profile) = registry.select(&device) else {
+            panic!("expected the Galaxy recording to match");
+        };
+
+        let mut session = Session::open(profile.create_engine().unwrap());
+        let generation = session.generation();
+        let timeout = NonZeroU32::new(2000).unwrap();
+        assert!(!session.is_ready());
+        assert!(session.published_snapshot().is_none());
+        assert_eq!(
+            session.set_mode("cancelling", timeout).unwrap_err(),
+            RequestError::NotReady
+        );
+
+        let mut outgoing = Vec::new();
+        assert_eq!(session.write_to(generation, &mut outgoing).unwrap(), 0);
+        assert!(outgoing.is_empty());
+
+        for line in BUDS4_PRO
+            .frames
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        {
+            let frame = hex::decode(line).unwrap();
+            session.receive(generation, &frame);
+        }
+        assert!(session.is_ready());
+        assert!(session.published_snapshot().is_some());
+        assert_eq!(
+            session.set_mode("off", timeout).unwrap_err(),
+            RequestError::Unavailable
+        );
+    }
+
+    #[test]
     fn galaxy_profile_requires_its_service_and_typed_device_id() {
         use bluebabel_app::registry::{DiscoveredDevice, Pnp, PnpSource};
         let registry = Registry::new(PLUGINS);

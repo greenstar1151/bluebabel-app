@@ -18,6 +18,7 @@ const MODES: [(&str, &str, NoiseTag); 4] = [
 pub(crate) struct GalaxyBuds {
     model_name: &'static str,
     decoder: Decoder,
+    ready: bool,
 }
 
 impl GalaxyBuds {
@@ -25,25 +26,45 @@ impl GalaxyBuds {
         Self {
             model_name,
             decoder: Decoder::default(),
+            ready: false,
         }
     }
 
     fn receive(&mut self, bytes: &[u8]) -> Vec<Effect> {
         let mut effects = Vec::new();
+        let mut became_ready = false;
         self.decoder.feed(bytes, |id, payload| {
+            let mut observe = |effects: &mut Vec<Effect>| {
+                if !self.ready {
+                    self.ready = true;
+                    became_ready = true;
+                    effects.push(Effect::Publish(Section::Identity(Identity {
+                        model_name: Some(self.model_name.into()),
+                        firmware: None,
+                    })));
+                }
+            };
             match (id, payload) {
                 (STATUS, [_, left, right, _, _, _, case, charging, ..]) => {
+                    observe(&mut effects);
                     effects.push(battery([*left, *right, *case], Some(*charging)));
                 }
                 (EXTENDED_STATUS, [_, _, left, right, _, _, _, case, _, _, _, _, mode, _, ..]) => {
                     // Only the base extended status layout is established for this model.
+                    observe(&mut effects);
                     effects.push(battery([*left, *right, *case], None));
                     effects.push(noise(*mode));
                 }
-                (MODE_UPDATE, [mode, ..]) => effects.push(noise(*mode)),
+                (MODE_UPDATE, [mode, ..]) => {
+                    observe(&mut effects);
+                    effects.push(noise(*mode));
+                }
                 _ => {}
             }
         });
+        if became_ready {
+            effects.push(Effect::Ready);
+        }
         effects
     }
 }
@@ -51,13 +72,7 @@ impl GalaxyBuds {
 impl Engine for GalaxyBuds {
     fn step(&mut self, input: Input<'_>) -> Vec<Effect> {
         match input {
-            Input::Opened => vec![
-                Effect::Publish(Section::Identity(Identity {
-                    model_name: Some(self.model_name.into()),
-                    firmware: None,
-                })),
-                Effect::Ready,
-            ],
+            Input::Opened => Vec::new(),
             Input::Received(bytes) => self.receive(bytes),
             Input::SetMode { request, .. } => vec![Effect::Finish {
                 request,
@@ -115,26 +130,20 @@ mod tests {
     use bluebabel_device_contract::CloseReason;
 
     fn battery_section(effects: &[Effect]) -> &Battery {
-        let [Effect::Publish(Section::Battery(battery)), ..] = effects else {
-            panic!("expected a battery publication, got {effects:?}");
-        };
-        battery
+        effects
+            .iter()
+            .find_map(|effect| match effect {
+                Effect::Publish(Section::Battery(battery)) => Some(battery),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("expected a battery publication, got {effects:?}"))
     }
 
     #[test]
     fn opens_passively_and_waits_for_valid_device_observations() {
         assert!(create_engine("other").is_none());
         let mut engine = create_engine("buds4-pro").unwrap();
-        assert_eq!(
-            engine.step(Input::Opened),
-            [
-                Effect::Publish(Section::Identity(Identity {
-                    model_name: Some("Galaxy Buds4 Pro".into()),
-                    firmware: None,
-                })),
-                Effect::Ready,
-            ]
-        );
+        assert!(engine.step(Input::Opened).is_empty());
         assert!(engine.step(Input::TimerFired("quiet")).is_empty());
         for (id, payload_len) in [
             (0x42, 2),
@@ -148,32 +157,41 @@ mod tests {
         }
 
         let bytes = test_frame(STATUS, &[1, 100, 99, 1, 1, 0x33, 87, 0x04], 0x0800);
-        let effects = engine.step(Input::Received(&bytes));
-        assert_eq!(effects.len(), 1);
+        let expected_battery = Battery {
+            availability: Availability::Available,
+            readings: vec![
+                BatteryReading {
+                    component: Component::Left,
+                    percent: Some(100),
+                    charging: Some(false),
+                },
+                BatteryReading {
+                    component: Component::Right,
+                    percent: Some(99),
+                    charging: Some(true),
+                },
+                BatteryReading {
+                    component: Component::Case,
+                    percent: Some(87),
+                    charging: Some(false),
+                },
+            ],
+        };
         assert_eq!(
-            battery_section(&effects),
-            &Battery {
-                availability: Availability::Available,
-                readings: vec![
-                    BatteryReading {
-                        component: Component::Left,
-                        percent: Some(100),
-                        charging: Some(false)
-                    },
-                    BatteryReading {
-                        component: Component::Right,
-                        percent: Some(99),
-                        charging: Some(true)
-                    },
-                    BatteryReading {
-                        component: Component::Case,
-                        percent: Some(87),
-                        charging: Some(false)
-                    },
-                ],
-            }
+            engine.step(Input::Received(&bytes)),
+            [
+                Effect::Publish(Section::Identity(Identity {
+                    model_name: Some("Galaxy Buds4 Pro".into()),
+                    firmware: None,
+                })),
+                Effect::Publish(Section::Battery(expected_battery.clone())),
+                Effect::Ready,
+            ]
         );
-        assert_eq!(engine.step(Input::Received(&bytes)), effects);
+        assert_eq!(
+            engine.step(Input::Received(&bytes)),
+            [Effect::Publish(Section::Battery(expected_battery))]
+        );
     }
 
     #[test]
@@ -231,9 +249,16 @@ mod tests {
         engine.step(Input::Opened);
         let bytes = test_frame(MODE_UPDATE, &[1, 0xfd, 0xdd], 0x4000);
         let effects = engine.step(Input::Received(&bytes));
-        let [Effect::Publish(Section::Noise(noise))] = effects.as_slice() else {
-            panic!("expected noise, got {effects:?}");
+        let [
+            Effect::Publish(Section::Identity(identity)),
+            Effect::Publish(Section::Noise(noise)),
+            Effect::Ready,
+        ] = effects.as_slice()
+        else {
+            panic!("expected identity, noise and ready, got {effects:?}");
         };
+        assert_eq!(identity.model_name.as_deref(), Some("Galaxy Buds4 Pro"));
+        assert_eq!(identity.firmware, None);
         assert_eq!(noise.availability, Availability::Available);
         assert_eq!(noise.current.as_deref(), Some("cancelling"));
         assert_eq!(
