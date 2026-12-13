@@ -429,13 +429,17 @@ impl DeviceView {
 }
 
 impl Render for DeviceView {
-    fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+    fn render(
+        &mut self,
+        #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> impl IntoElement {
         let theme = *cx.theme();
         let palette = theme.palette();
 
         #[cfg(target_os = "macos")]
         let body = if self.live.is_some() {
-            self.render_live_workspace(cx)
+            self.render_live_workspace(window, cx)
         } else {
             self.render_preview_body(cx)
         };

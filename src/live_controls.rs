@@ -19,6 +19,12 @@ use crate::{DeviceSnapshot, DeviceView};
 
 impl DeviceView {
     pub(super) fn load_paired_devices(&mut self, cx: &mut Context<Self>) {
+        self.authorization = bluetooth_authorization();
+        if is_authorization_blocked(self.authorization) {
+            self.paired = None;
+            self.schedule_live(cx);
+            return;
+        }
         let devices = paired_devices()
             .map(|mut devices| {
                 devices.sort_by_cached_key(|device| {
@@ -28,6 +34,11 @@ impl DeviceView {
             })
             .map_err(|error| error.to_string());
         self.authorization = bluetooth_authorization();
+        if is_authorization_blocked(self.authorization) {
+            self.paired = None;
+            self.schedule_live(cx);
+            return;
+        }
         if let Ok(devices) = &devices {
             if let Some(live) = &self.live {
                 ensure_selection(&mut self.selected_address, devices, live);
@@ -39,8 +50,12 @@ impl DeviceView {
         self.schedule_live(cx);
     }
 
-    pub(super) fn render_live_workspace(&self, cx: &mut Context<Self>) -> AnyElement {
-        if self.paired.is_none() {
+    pub(super) fn render_live_workspace(
+        &self,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        if self.paired.is_none() || is_authorization_blocked(self.authorization) {
             return self.render_onboarding(cx);
         }
 
@@ -57,7 +72,7 @@ impl DeviceView {
                     .h_full()
                     .border_r_1()
                     .border_color(palette.outline.opacity(0.6))
-                    .child(self.render_sidebar(cx)),
+                    .child(self.render_sidebar(window, cx)),
             )
             .child(
                 div()
@@ -85,10 +100,7 @@ impl DeviceView {
     fn render_onboarding(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let palette = theme.palette();
-        let denied = matches!(
-            self.authorization,
-            BluetoothAuthorization::Denied | BluetoothAuthorization::Restricted
-        );
+        let denied = is_authorization_blocked(self.authorization);
 
         let (title, body, primary): (&str, &str, AnyElement) = if denied {
             (
@@ -168,7 +180,7 @@ impl DeviceView {
             .into_any_element()
     }
 
-    fn render_sidebar(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let palette = theme.palette();
         let live = self.live.as_ref().expect("live state for sidebar");
@@ -212,7 +224,7 @@ impl DeviceView {
                         ),
                 )
                 .into_any_element(),
-            Some(Ok(devices)) => self.render_device_groups(devices, live, cx),
+            Some(Ok(devices)) => self.render_device_groups(devices, live, window, cx),
             None => div().into_any_element(),
         };
 
@@ -253,13 +265,15 @@ impl DeviceView {
         &self,
         devices: &[PairedDevice],
         live: &crate::live::Live,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = *cx.theme();
         let palette = theme.palette();
         let labels = paired_label_map(devices);
         let (audio, other) = partition_devices(devices, live, self.selected_address.as_deref());
-        let other_expanded = self.show_other_devices || audio.is_empty();
+        let no_audio = audio.is_empty();
+        let other_expanded = self.show_other_devices || no_audio;
 
         let mut list = div()
             .flex()
@@ -267,7 +281,7 @@ impl DeviceView {
             .gap(theme.space(Space::ExtraSmall))
             .px(px(6.));
 
-        if audio.is_empty() && !other.is_empty() {
+        if no_audio && !other.is_empty() {
             list = list.child(
                 div()
                     .px(theme.space(Space::Small))
@@ -282,40 +296,68 @@ impl DeviceView {
                 &labels[&device.address],
                 false,
                 live,
+                window,
                 cx,
             ));
         }
 
         if !other.is_empty() {
-            let chevron = if other_expanded {
-                Icon::ChevronDown
-            } else {
-                Icon::ChevronRight
-            };
             let count = other.len();
-            list = list.child(
-                div()
-                    .id("toggle-other-devices")
-                    .mt(theme.space(Space::Small))
-                    .px(theme.space(Space::Small))
-                    .py(theme.space(Space::Small))
-                    .rounded(theme.radius(Radius::Small))
-                    .flex()
-                    .items_center()
-                    .gap(theme.space(Space::Small))
-                    .cursor_pointer()
-                    .hover(|style| style.bg(palette.surface_raised))
-                    .on_click(cx.listener(|view, _, _, cx| {
-                        view.show_other_devices = !view.show_other_devices;
-                        cx.notify();
-                    }))
-                    .child(chevron.render(14., palette.on_surface_muted))
-                    .child(
-                        Text::label(format!("Other devices ({count})"))
-                            .weight(TextWeight::Medium)
-                            .muted(),
-                    ),
-            );
+            if no_audio {
+                list = list.child(
+                    div()
+                        .mt(theme.space(Space::Small))
+                        .px(theme.space(Space::Small))
+                        .py(theme.space(Space::ExtraSmall))
+                        .child(
+                            Text::label(format!("Other devices ({count})"))
+                                .weight(TextWeight::Medium)
+                                .muted(),
+                        ),
+                );
+            } else {
+                let chevron = if other_expanded {
+                    Icon::ChevronDown
+                } else {
+                    Icon::ChevronRight
+                };
+                let toggle_id: ElementId = "toggle-other-devices".into();
+                let focus_handle = keyed_focus_handle(&toggle_id, window, cx);
+                let focus_visible =
+                    focus_handle.is_focused(window) && window.last_input_was_keyboard();
+                list = list.child(
+                    gpui_base::Button::new(toggle_id)
+                        .track_focus(&focus_handle)
+                        .accessibility_label(format!("Other devices ({count})"))
+                        .aria_expanded(other_expanded)
+                        .w_full()
+                        .mt(theme.space(Space::Small))
+                        .px(theme.space(Space::Small))
+                        .py(theme.space(Space::Small))
+                        .rounded(theme.radius(Radius::Small))
+                        .border_2()
+                        .border_color(if focus_visible {
+                            palette.accent
+                        } else {
+                            transparent_black()
+                        })
+                        .flex()
+                        .items_center()
+                        .gap(theme.space(Space::Small))
+                        .cursor_pointer()
+                        .hover(|style| style.bg(palette.surface_raised))
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.show_other_devices = !view.show_other_devices;
+                            cx.notify();
+                        }))
+                        .child(chevron.render(14., palette.on_surface_muted))
+                        .child(
+                            Text::label(format!("Other devices ({count})"))
+                                .weight(TextWeight::Medium)
+                                .muted(),
+                        ),
+                );
+            }
             if other_expanded {
                 for device in other {
                     list = list.child(self.render_device_row(
@@ -323,6 +365,7 @@ impl DeviceView {
                         &labels[&device.address],
                         true,
                         live,
+                        window,
                         cx,
                     ));
                 }
@@ -338,6 +381,7 @@ impl DeviceView {
         label: &str,
         muted_row: bool,
         live: &crate::live::Live,
+        window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = *cx.theme();
@@ -407,15 +451,31 @@ impl DeviceView {
                 .truncate()
         };
 
-        div()
-            .id(ElementId::Name(
-                format!("device-row-{}", device.address).into(),
-            ))
+        let row_id = ElementId::Name(format!("device-row-{}", device.address).into());
+        let focus_handle = keyed_focus_handle(&row_id, window, cx);
+        let focus_visible = focus_handle.is_focused(window) && window.last_input_was_keyboard();
+        let accessible_name = match subtitle {
+            Some(status) => format!("{label}, {status}"),
+            None => label.to_owned(),
+        };
+
+        let entity = cx.entity().downgrade();
+
+        gpui_base::Toggle::new(row_id)
+            .track_focus(&focus_handle)
+            .pressed(selected)
+            .accessibility_label(accessible_name)
             .w_full()
             .min_h(px(theme.tokens.controls.min_target))
             .px(theme.space(Space::Small))
             .py(theme.space(Space::Small))
             .rounded(theme.radius(Radius::Small))
+            .border_2()
+            .border_color(if focus_visible {
+                palette.accent
+            } else {
+                transparent_black()
+            })
             .flex()
             .items_center()
             .gap(theme.space(Space::Small))
@@ -427,10 +487,13 @@ impl DeviceView {
             .when(!selected, |row| {
                 row.hover(|style| style.bg(palette.surface_raised))
             })
-            .on_click(cx.listener(move |view, _, _, cx| {
-                view.selected_address = Some(address.clone());
-                cx.notify();
-            }))
+            .on_change(move |_, _, _, cx| {
+                let address = address.clone();
+                let _ = entity.update(cx, |view, cx| {
+                    view.selected_address = Some(address);
+                    cx.notify();
+                });
+            })
             .child(glyph.render(16., icon_color))
             .child(
                 div()
@@ -852,6 +915,24 @@ impl DeviceView {
         }
         self.schedule_live(cx);
     }
+}
+
+fn is_authorization_blocked(authorization: BluetoothAuthorization) -> bool {
+    matches!(
+        authorization,
+        BluetoothAuthorization::Denied | BluetoothAuthorization::Restricted
+    )
+}
+
+fn keyed_focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
+    window
+        .use_keyed_state(
+            ElementId::NamedChild(std::sync::Arc::new(id.clone()), "focus".into()),
+            cx,
+            |_, cx| cx.focus_handle(),
+        )
+        .read(cx)
+        .clone()
 }
 
 fn phase_detail_label(phase: Phase) -> &'static str {
