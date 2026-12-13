@@ -1,4 +1,4 @@
-use bluebabel_macos_rfcomm::PairedDevice;
+use bluebabel_macos_rfcomm::{BluetoothAuthorization, PairedDevice};
 use gpui_base::test_support::find;
 use gpui_kit::{AppContext as _, TestAppContext, WindowOptions};
 
@@ -11,13 +11,22 @@ fn cmd_w_closes_after_the_focused_connection_button_disappears(cx: &mut TestAppC
         bluebabel_ui::init(cx.window_appearance(), cx);
         register_window_commands(cx);
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| DeviceView::new(None, Some(Live::new(Registry::new(&[]))), window, cx))
+            cx.new(|cx| {
+                DeviceView::new(
+                    None,
+                    Some(Live::new(Registry::new(&[]))),
+                    BluetoothAuthorization::Allowed,
+                    window,
+                    cx,
+                )
+            })
         })
         .unwrap()
     });
     let device = PairedDevice {
         name: "Headset".into(),
         address: "AA".into(),
+        class_of_device: Some(0x240418),
     };
     view.update(cx, |view, cx| {
         view.selected_address = Some(device.address.clone());
@@ -29,7 +38,8 @@ fn cmd_w_closes_after_the_focused_connection_button_disappears(cx: &mut TestAppC
         window.draw(cx).clear(cx);
     })
     .unwrap();
-    cx.simulate_keystrokes(handle, "tab tab tab");
+    // Tab 1: Refresh button in sidebar; Tab 2: Connect button in detail header.
+    cx.simulate_keystrokes(handle, "tab tab");
     cx.update_window(handle, |_, window, cx| {
         window.draw(cx).clear(cx);
         assert_eq!(
@@ -109,7 +119,15 @@ fn preview_window_renders_battery_and_noise_control_group(cx: &mut TestAppContex
         gpui_kit::init(cx);
         bluebabel_ui::init(cx.window_appearance(), cx);
         gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| DeviceView::new(Some(snapshot), None, window, cx))
+            cx.new(|cx| {
+                DeviceView::new(
+                    Some(snapshot),
+                    None,
+                    BluetoothAuthorization::NotDetermined,
+                    window,
+                    cx,
+                )
+            })
         })
         .unwrap()
     });
