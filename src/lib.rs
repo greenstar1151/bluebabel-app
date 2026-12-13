@@ -245,7 +245,7 @@ impl DeviceView {
         #[cfg(not(target_os = "macos"))]
         let (can_write, group_disabled, footer): (bool, bool, Option<AnyElement>) = (
             false,
-            false,
+            stale,
             available.then(|| {
                 Text::label("Captured from the bundled headset recording.")
                     .id("noise-request-status")
