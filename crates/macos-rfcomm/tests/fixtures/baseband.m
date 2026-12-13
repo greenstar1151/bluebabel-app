@@ -223,7 +223,10 @@ static void checkSDPTimeoutAndRetry(NSArray *records) {
     __weak id<IOBluetoothDeviceAsyncCallbacks> old = device.delegate;
     [old connectionComplete:peer status:kIOReturnSuccess];
     drainMainQueue();
-    drainMainQueue();
+    CFAbsoluteTime deadline = CFAbsoluteTimeGetCurrent() + 2;
+    while (!first.completions && CFAbsoluteTimeGetCurrent() < deadline) {
+        CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
+    }
     assert(first.completions == 1 && first.stage == BBDiscoveryCachedSDP && !first.status);
     assert(first.serviceReports == 1 && first.channel == 7);
     bb_discovery_release(token);
