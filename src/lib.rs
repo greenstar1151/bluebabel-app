@@ -17,6 +17,7 @@ use bluebabel_ui::{
     ActiveTheme, Battery, BatteryRow, ButtonGroup, ControlSize, Segment, SegmentWidth, Space,
     Surface, Text, TextWeight, Theme,
 };
+#[cfg(target_os = "macos")]
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use icons::{Icon, status_mark};
@@ -532,6 +533,7 @@ pub fn run(plugins: &[Registration], recording: Recording<'_>) -> Result<(), Box
                     } else {
                         bluebabel_macos_rfcomm::BluetoothAuthorization::NotDetermined
                     };
+                    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
                     let mut view = DeviceView::new(
                         recording,
                         #[cfg(target_os = "macos")]
