@@ -7,13 +7,40 @@ use uuid::Uuid;
 #[cfg(target_os = "macos")]
 mod macos;
 #[cfg(target_os = "macos")]
-pub use macos::{Channel, Discovery, paired_devices};
+pub use macos::{Channel, Discovery, bluetooth_authorization, paired_devices};
+
+/// Passive macOS Bluetooth TCC permission state.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BluetoothAuthorization {
+    NotDetermined,
+    Allowed,
+    Denied,
+    Restricted,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PairedDevice {
     pub address: String,
     /// Empty when the system has no cached name.
     pub name: String,
+    /// Bluetooth Class of Device when available (`None` for LE-only or unclassified devices).
+    pub class_of_device: Option<u32>,
+}
+
+impl PairedDevice {
+    /// Returns whether Bluetooth Class of Device identifies an Audio/Video device (major class 4).
+    pub fn is_audio_device(&self) -> bool {
+        self.class_of_device
+            .is_some_and(|cod| (cod >> 8) & 0x1f == 0x04)
+    }
+
+    /// Returns whether an audio device's minor class identifies a loudspeaker (minor class 5).
+    pub fn is_speaker(&self) -> bool {
+        self.is_audio_device()
+            && self
+                .class_of_device
+                .is_some_and(|cod| (cod >> 2) & 0x3f == 5)
+    }
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -117,6 +144,34 @@ impl std::io::Write for Channel {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn audio_device_classification_uses_major_and_minor_cod() {
+        let headset = PairedDevice {
+            address: "AA".into(),
+            name: "Headphones".into(),
+            class_of_device: Some(0x240418),
+        };
+        let speaker = PairedDevice {
+            address: "BB".into(),
+            name: "Speaker".into(),
+            class_of_device: Some(0x240414),
+        };
+        let keyboard = PairedDevice {
+            address: "CC".into(),
+            name: "Keyboard".into(),
+            class_of_device: Some(0x002540),
+        };
+        let le_only = PairedDevice {
+            address: "DD".into(),
+            name: "Earbuds".into(),
+            class_of_device: None,
+        };
+        assert!(headset.is_audio_device() && !headset.is_speaker());
+        assert!(speaker.is_audio_device() && speaker.is_speaker());
+        assert!(!keyboard.is_audio_device() && !keyboard.is_speaker());
+        assert!(!le_only.is_audio_device() && !le_only.is_speaker());
+    }
 
     #[test]
     fn resolves_one_usable_channel_across_records_for_the_selected_uuid() {
