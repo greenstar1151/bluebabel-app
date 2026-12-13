@@ -1,4 +1,4 @@
-//! Read-only Galaxy Buds observations over an RFCOMM byte stream.
+//! Galaxy Buds observations and noise mode control over an RFCOMM byte stream.
 
 mod engine;
 mod wire;

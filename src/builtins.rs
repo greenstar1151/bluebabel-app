@@ -72,13 +72,14 @@ mod tests {
                 .noise
                 .options
                 .iter()
-                .all(|option| !option.selectable)
+                .all(|option| option.selectable)
         );
     }
 
     #[test]
-    fn galaxy_session_stays_unready_until_first_observation_and_rejects_mode_writes() {
+    fn galaxy_session_waits_for_observation_then_writes_noise_mode() {
         use bluebabel_app::session::RequestError;
+        use bluebabel_device_contract::WriteOutcome;
 
         let registry = Registry::new(PLUGINS);
         let device = toml::from_str(BUDS4_PRO.discovery).unwrap();
@@ -111,10 +112,26 @@ mod tests {
         }
         assert!(session.is_ready());
         assert!(session.published_snapshot().is_some());
+        while session.write_to(generation, &mut outgoing).unwrap() != 0 {}
+        outgoing.clear();
+
+        let request = session.set_mode("off", timeout).unwrap();
+        while session.write_to(generation, &mut outgoing).unwrap() != 0 {}
+        assert_eq!(outgoing, hex::decode("fd04007800f081dd").unwrap());
         assert_eq!(
-            session.set_mode("off", timeout).unwrap_err(),
-            RequestError::Unavailable
+            session.snapshot().noise.current.as_deref(),
+            Some("cancelling")
         );
+        assert_eq!(session.pending_request(), Some((request.id, "off")));
+
+        let ack = hex::decode("fd0a0077001101000d0d014da6dd").unwrap();
+        session.receive(generation, &ack);
+        assert_eq!(
+            request.result.try_recv(),
+            Ok(RequestOutcome::Engine(WriteOutcome::Confirmed))
+        );
+        assert_eq!(session.pending_request(), None);
+        assert_eq!(session.snapshot().noise.current.as_deref(), Some("off"));
     }
 
     #[test]

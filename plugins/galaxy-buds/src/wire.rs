@@ -74,19 +74,32 @@ fn crc16_xmodem(bytes: &[u8]) -> u16 {
     crc
 }
 
-#[cfg(test)]
-pub(crate) fn test_frame(id: u8, payload: &[u8], flags: u16) -> Vec<u8> {
-    let length = u16::try_from(payload.len() + MIN_LENGTH).unwrap();
-    assert_eq!(length & LENGTH_MASK, length);
-    assert_eq!(flags & LENGTH_MASK, 0);
-    let mut frame = vec![START];
+pub(crate) fn encode(id: u8, payload: &[u8]) -> Vec<u8> {
+    encode_with_flags(id, payload, 0)
+}
+
+fn encode_with_flags(id: u8, payload: &[u8], flags: u16) -> Vec<u8> {
+    let length = u16::try_from(payload.len() + MIN_LENGTH).expect("Galaxy frame too large");
+    assert_eq!(
+        length & LENGTH_MASK,
+        length,
+        "Galaxy frame exceeds 10-bit length"
+    );
+    assert_eq!(flags & LENGTH_MASK, 0, "Galaxy frame flags overlap length");
+    let mut frame = Vec::with_capacity(usize::from(length) + HEADER_LEN + 1);
+    frame.push(START);
     frame.extend((length | flags).to_le_bytes());
     frame.push(id);
-    frame.extend(payload);
+    frame.extend_from_slice(payload);
     let crc = crc16_xmodem(&frame[HEADER_LEN..]);
     frame.extend(crc.to_le_bytes());
     frame.push(END);
     frame
+}
+
+#[cfg(test)]
+pub(crate) fn test_frame(id: u8, payload: &[u8], flags: u16) -> Vec<u8> {
+    encode_with_flags(id, payload, flags)
 }
 
 #[cfg(test)]
@@ -102,6 +115,29 @@ mod tests {
     #[test]
     fn crc_matches_the_xmodem_check_value() {
         assert_eq!(crc16_xmodem(b"123456789"), 0x31c3);
+    }
+
+    #[test]
+    fn host_frames_match_published_noise_control_and_debug_bytes() {
+        assert_eq!(
+            encode(0x78, &[0]),
+            [0xfd, 0x04, 0x00, 0x78, 0x00, 0xf0, 0x81, 0xdd]
+        );
+        assert_eq!(
+            encode(0x78, &[1]),
+            [0xfd, 0x04, 0x00, 0x78, 0x01, 0xd1, 0x91, 0xdd]
+        );
+        assert_eq!(
+            encode(0x78, &[2]),
+            [0xfd, 0x04, 0x00, 0x78, 0x02, 0xb2, 0xa1, 0xdd]
+        );
+        assert_eq!(
+            encode(0x78, &[3]),
+            [0xfd, 0x04, 0x00, 0x78, 0x03, 0x93, 0xb1, 0xdd]
+        );
+        let debug = encode(0x26, &[]);
+        let mut decoder = Decoder::default();
+        assert_eq!(feed(&mut decoder, &debug), [(0x26, vec![])]);
     }
 
     #[test]
