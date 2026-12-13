@@ -52,6 +52,7 @@ static BOOL basebandIsUp(IOReturn status) {
     NSData *_queryAddress;
     NSData *_timedOutAddress;
     uint32_t _sdpTimeoutMs;
+    dispatch_source_t _sdpTimer;
     BBDiscovery *_successor;
     BOOL _awaitingBaseband;
     void *_context;
@@ -153,9 +154,13 @@ static NSMutableDictionary<NSData *, BBDiscovery *> *timedOutQueries;
         return;
     }
 
+    dispatch_source_t timer =
+        dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, dispatch_get_main_queue());
+    dispatch_source_set_timer(timer,
+                              dispatch_time(DISPATCH_TIME_NOW, (int64_t)_sdpTimeoutMs * NSEC_PER_MSEC),
+                              DISPATCH_TIME_FOREVER, 0);
     __weak BBDiscovery *weakSelf = self;
-    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)_sdpTimeoutMs * NSEC_PER_MSEC),
-                   dispatch_get_main_queue(), ^{
+    dispatch_source_set_event_handler(timer, ^{
         BBDiscovery *request = weakSelf;
         if (request && request->_queryAddress != nil) {
             if (timedOutQueries == nil) {
@@ -166,9 +171,15 @@ static NSMutableDictionary<NSData *, BBDiscovery *> *timedOutQueries;
             [request finishSDP:device status:kIOReturnTimeout];
         }
     });
+    _sdpTimer = timer;
+    dispatch_resume(timer);
 }
 
 - (void)finishSDP:(IOBluetoothDevice *)device status:(IOReturn)status {
+    if (_sdpTimer != nil) {
+        dispatch_source_cancel(_sdpTimer);
+        _sdpTimer = nil;
+    }
     [self removePendingQuery];
     if (status == kIOReturnTimeout) {
         os_log_info(OS_LOG_DEFAULT, "SDP timed out; reading cached service records");
