@@ -89,6 +89,7 @@ enum State {
     Opening {
         channel: Channel,
         facts: DiscoveredDevice,
+        source: DiscoverySource,
         deadline: Instant,
     },
     Connected {
@@ -329,6 +330,7 @@ impl Live {
                 return;
             }
         };
+        let source = discovery.source;
         let (facts, channel_id) = match select_channel(&self.registry, &discovery) {
             Ok(selection) => selection,
             Err(outcome) => {
@@ -342,6 +344,7 @@ impl Live {
                 self.state = State::Opening {
                     channel,
                     facts,
+                    source,
                     deadline: *deadline,
                 };
             }
@@ -353,13 +356,18 @@ impl Live {
         if !matches!(self.state, State::Opening { .. }) {
             return;
         }
-        let State::Opening { channel, facts, .. } = std::mem::replace(&mut self.state, State::Idle)
+        let State::Opening {
+            channel,
+            facts,
+            source,
+            ..
+        } = std::mem::replace(&mut self.state, State::Idle)
         else {
             unreachable!();
         };
-        // The registry is immutable throughout the connection, so the discovery facts
-        // identify the same profile after RFCOMM reports a successful open.
-        match matched_profile(self.registry.select(&facts)) {
+        // The registry is immutable throughout the connection, so re-running the
+        // same discovery selection identifies the same profile after open.
+        match select_profile(&self.registry, &facts, source) {
             Ok(profile) => match profile.create_engine() {
                 Some(engine) => {
                     self.state = State::Connected {
@@ -468,17 +476,31 @@ fn select_channel(
             })
         }),
     };
-    let profile = match discovery.source {
-        DiscoverySource::Fresh => matched_profile(registry.select(&facts))?,
-        DiscoverySource::CachedAfterTimeout => match registry.select_cached(&facts) {
-            Selection::Matched(profile) => profile,
-            _ => return Err(ConnectionOutcome::TimedOut),
-        },
-    };
-    let channel = discovery.channel_for(profile.service_uuid()).map_err(|_| {
-        ConnectionOutcome::Failed("The matched service has no unique RFCOMM channel".into())
-    })?;
+    let profile = select_profile(registry, &facts, discovery.source)?;
+    let channel =
+        discovery
+            .channel_for(profile.service_uuid())
+            .map_err(|_| match discovery.source {
+                DiscoverySource::Fresh => ConnectionOutcome::Failed(
+                    "The matched service has no unique RFCOMM channel".into(),
+                ),
+                DiscoverySource::CachedAfterTimeout => ConnectionOutcome::TimedOut,
+            })?;
     Ok((facts, channel))
+}
+
+fn select_profile<'a>(
+    registry: &'a Registry,
+    facts: &DiscoveredDevice,
+    source: DiscoverySource,
+) -> Result<MatchedPlugin<'a>, ConnectionOutcome> {
+    match source {
+        DiscoverySource::Fresh => matched_profile(registry.select(facts)),
+        DiscoverySource::CachedAfterTimeout => match registry.select_cached(facts) {
+            Selection::Matched(profile) => Ok(profile),
+            _ => Err(ConnectionOutcome::TimedOut),
+        },
+    }
 }
 
 fn matched_profile(selection: Selection<'_>) -> Result<MatchedPlugin<'_>, ConnectionOutcome> {
@@ -562,9 +584,15 @@ service_uuid = "234d4b93-033e-4d3c-a8d9-cfc629f688e1"
         };
         assert_eq!(select_channel(&registry, &discovery).unwrap().1, 11);
         discovery.services.push((SERVICE, 12));
-        assert!(select_channel(&registry, &discovery).is_err());
+        assert_eq!(
+            select_channel(&registry, &discovery).unwrap_err(),
+            ConnectionOutcome::TimedOut
+        );
         discovery.services.truncate(1);
-        assert!(select_channel(&registry, &discovery).is_err());
+        assert_eq!(
+            select_channel(&registry, &discovery).unwrap_err(),
+            ConnectionOutcome::TimedOut
+        );
         discovery.services.push((SERVICE, 11));
         for pnp in [None, Some((0x0002, 0x1234, 0x5679))] {
             discovery.pnp = pnp;
