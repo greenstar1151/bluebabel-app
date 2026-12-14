@@ -118,7 +118,7 @@ impl<T> Segment<T> {
 
 type ChangeHandler<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
 
-/// A row of connected segments of which one is selected.
+/// Connected segments of which one is selected, in one row or several.
 ///
 /// ```ignore
 /// ButtonGroup::new("noise-control")
@@ -160,10 +160,11 @@ type ChangeHandler<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
 /// selection: it takes focus, but neither the pointer nor the keys ask for
 /// anything.
 ///
-/// Selection stops at the ends of the row instead of wrapping around. The
-/// segments are a visible row and choosing one takes effect at once, so one
-/// key press too many at the end of the row should do nothing, not jump to
-/// the opposite setting.
+/// Selection stops at the first and last segment instead of wrapping around.
+/// The segments are visible side by side and choosing one takes effect at
+/// once, so one key press too many at the end should do nothing, not jump to
+/// the opposite setting. In a group of several rows the keys follow reading
+/// order: the segment after the last of a row is the first of the next.
 ///
 /// Each label is painted and has no accessibility node of its own; the
 /// segment reports it as its name.
@@ -172,11 +173,11 @@ type ChangeHandler<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
 /// # Appearance
 ///
 /// Segments sit close together. An unselected segment has a quiet fill and
-/// small corners towards its neighbours; the first and last keep the group's
-/// full rounding on the outside. The selected segment is the inverse of the
-/// surface and fully rounded. When the selection changes, fill and corners
-/// travel between the two states: the fill never passes either colour and a
-/// corner radius changes in one direction only.
+/// small corners towards its neighbours; a corner that is also a corner of
+/// the group keeps the group's full rounding. The selected segment is the
+/// inverse of the surface and fully rounded. When the selection changes,
+/// fill and corners travel between the two states: the fill never passes
+/// either colour and a corner radius changes in one direction only.
 ///
 /// A held segment shrinks slightly and tightens the corners it turns towards
 /// its neighbours. Its label keeps its size and position and its layout box
@@ -194,6 +195,14 @@ type ChangeHandler<T> = Rc<dyn Fn(&T, &mut Window, &mut App)>;
 /// does not fit its segment ends with an ellipsis. Every segment keeps the
 /// minimum pointer target in both axes, also at [`ControlSize::Compact`],
 /// where the visible container is shorter than the target.
+///
+/// # Rows
+///
+/// A container too narrow for every label in one row can take the segments
+/// in rows of [`columns`](Self::columns). Rows are as far apart as segments
+/// in a row are, measured between pointer targets. A compact segment's
+/// container is shorter than its target, so compact rows stand further apart
+/// than their segments do; use [`ControlSize::Regular`] for several rows.
 #[derive(IntoElement)]
 pub struct ButtonGroup<T: Clone + PartialEq + 'static> {
     id: ElementId,
@@ -201,6 +210,7 @@ pub struct ButtonGroup<T: Clone + PartialEq + 'static> {
     selected: Option<T>,
     size: ControlSize,
     segment_width: SegmentWidth,
+    columns: Option<usize>,
     full_width: bool,
     disabled: bool,
     accessibility_label: Option<SharedString>,
@@ -223,6 +233,7 @@ impl<T: Clone + PartialEq + 'static> ButtonGroup<T> {
             selected: None,
             size: ControlSize::default(),
             segment_width: SegmentWidth::default(),
+            columns: None,
             full_width: false,
             disabled: false,
             accessibility_label: None,
@@ -264,6 +275,19 @@ impl<T: Clone + PartialEq + 'static> ButtonGroup<T> {
     /// [`SegmentWidth::Content`].
     pub fn segment_width(mut self, width: SegmentWidth) -> Self {
         self.segment_width = width;
+        self
+    }
+
+    /// Lays the segments out in rows of `columns`, for a container too
+    /// narrow for all of them side by side.
+    ///
+    /// Every column has the same width, as with [`SegmentWidth::Equal`], and
+    /// a last row with fewer segments ends with one that reaches the end of
+    /// the row, so the group stays a rectangle. A group with no more
+    /// segments than `columns` is a single row and keeps its
+    /// [`segment_width`](Self::segment_width); so does one given zero.
+    pub fn columns(mut self, columns: usize) -> Self {
+        self.columns = Some(columns);
         self
     }
 
@@ -388,14 +412,31 @@ fn tab_stop(slots: &[Slot]) -> Option<usize> {
         .or_else(|| slots.iter().position(|slot| slot.available()))
 }
 
-/// The radius of the two corners on one side of a segment.
+/// The corners of the segment at `index` that are also corners of a group of
+/// `count` segments in rows of `columns`. The last segment ends its row
+/// wherever it stands, because it reaches the end of an incomplete row.
+fn outer_corners(index: usize, count: usize, columns: usize) -> Corners<bool> {
+    let columns = columns.max(1);
+    let (row, column) = (index / columns, index % columns);
+    let last_row = count.saturating_sub(1) / columns;
+    let (top, bottom) = (row == 0, row == last_row);
+    let (starts, ends) = (column == 0, column + 1 == columns || index + 1 == count);
+    Corners {
+        top_left: top && starts,
+        top_right: top && ends,
+        bottom_right: bottom && ends,
+        bottom_left: bottom && starts,
+    }
+}
+
+/// The radius of one corner of a segment.
 ///
-/// `full` is half the segment's height. A side on the outside of the group
-/// is always fully rounded. A side that faces a neighbour goes from `inner`
-/// to `full` with `selection` and from there to `held` with `press`, both in
-/// `0..=1`. `held` never exceeds the radius it starts from, so each progress
-/// moves the radius in one direction only.
-fn side_radius(full: f32, inner: f32, held: f32, outer: bool, selection: f32, press: f32) -> f32 {
+/// `full` is half the segment's height. A corner of the group is always
+/// fully rounded. A corner that faces a neighbour goes from `inner` to `full`
+/// with `selection` and from there to `held` with `press`, both in `0..=1`.
+/// `held` never exceeds the radius it starts from, so each progress moves the
+/// radius in one direction only.
+fn corner_radius(full: f32, inner: f32, held: f32, outer: bool, selection: f32, press: f32) -> f32 {
     if outer {
         return full;
     }
@@ -427,8 +468,13 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for ButtonGroup<T> {
             ControlSize::Compact => (controls.compact, tokens.compact_padding),
         };
         let weight = TextWeight::nearest(controls.label_weight);
-        let (full_width, segment_width) = (self.full_width, self.segment_width);
         let count = self.segments.len();
+        // Rows of equal columns, or a single row that follows `segment_width`.
+        let columns = self.columns.filter(|columns| (1..count).contains(columns));
+        let per_row = columns.unwrap_or(count).max(1);
+        let full_width = self.full_width;
+        let segment_width =
+            if columns.is_some() { SegmentWidth::Equal } else { self.segment_width };
 
         let slots: Vec<Slot> = self
             .segments
@@ -495,7 +541,7 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for ButtonGroup<T> {
             .gap(px(tokens.gap))
             .map(|group| match segment_width {
                 SegmentWidth::Content => group.flex(),
-                SegmentWidth::Equal => group.grid().grid_cols(count.max(1) as u16),
+                SegmentWidth::Equal => group.grid().grid_cols(per_row as u16),
             })
             .map(|group| if full_width { group.w_full() } else { group.flex_none() });
 
@@ -548,40 +594,37 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for ButtonGroup<T> {
                 interaction::state_layer_opacity(hover_progress, press_progress, cx)
             };
 
-            let (first, last) = (index == 0, index + 1 == count);
+            let outer = outer_corners(index, count, per_row);
             let radii = |height: f32, press: f32| {
-                let side = |outer| {
-                    px(side_radius(
+                outer.map(|outer| {
+                    px(corner_radius(
                         height / 2.0,
                         tokens.inner_radius,
                         tokens.pressed_inner_radius,
-                        outer,
+                        *outer,
                         selection_shape,
                         press,
                     ))
-                };
-                (side(first), side(last))
+                })
             };
             let scale = motion::lerp(1.0, theme.tokens.states.pressed_scale, scale_progress);
             let height = metrics.height * scale;
-            let (left, right) = radii(height, press_shape);
+            let corners = radii(height, press_shape);
             let backdrop = div()
                 .h(px(height))
                 .w(relative(scale))
-                .rounded_l(left)
-                .rounded_r(right)
+                .rounded_tl(corners.top_left)
+                .rounded_tr(corners.top_right)
+                .rounded_br(corners.bottom_right)
+                .rounded_bl(corners.bottom_left)
                 .bg(interaction::state_layer(container, content, layer));
 
             let focus_visible = !dimmed && interaction::focus_visible(handle, window);
             if focus_visible {
-                let (left, right) = radii(metrics.height, 0.0);
-                outline = Some(Corners {
-                    top_left: left,
-                    bottom_left: left,
-                    top_right: right,
-                    bottom_right: right,
-                });
+                outline = Some(radii(metrics.height, 0.0));
             }
+            // The last segment of an incomplete row takes the columns left over.
+            let spare_columns = (index + 1 == count).then(|| per_row - 1 - index % per_row);
 
             let name = segment.accessibility_label.unwrap_or_else(|| segment.label.clone());
             let on_change = self.on_change.clone().filter(|_| slot.available());
@@ -608,6 +651,9 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for ButtonGroup<T> {
                     .justify_center()
                     .min_target(cx)
                     .px(px(padding))
+                    .when_some(spare_columns.filter(|spare| *spare > 0), |radio, spare| {
+                        radio.col_span(spare as u16 + 1)
+                    })
                     .map(|radio| match (segment_width, full_width) {
                         (SegmentWidth::Equal, _) => radio,
                         (SegmentWidth::Content, true) => radio.flex_auto(),
@@ -759,14 +805,52 @@ mod tests {
         assert_eq!(tab_stop(&[]), None);
     }
 
-    /// `side_radius` for a 44 px segment with the default tokens.
+    /// `corner_radius` for a 44 px segment with the default tokens.
     fn radius(outer: bool, selection: f32, press: f32) -> f32 {
         let tokens = Tokens::DEFAULT.segments;
-        side_radius(22.0, tokens.inner_radius, tokens.pressed_inner_radius, outer, selection, press)
+        corner_radius(
+            22.0,
+            tokens.inner_radius,
+            tokens.pressed_inner_radius,
+            outer,
+            selection,
+            press,
+        )
+    }
+
+    /// The corners `outer_corners` reports, as top left, top right, bottom
+    /// right and bottom left.
+    fn outer(index: usize, count: usize, columns: usize) -> [bool; 4] {
+        let corners = outer_corners(index, count, columns);
+        [corners.top_left, corners.top_right, corners.bottom_right, corners.bottom_left]
     }
 
     #[test]
-    fn segment_sides_follow_selection_and_press() {
+    fn only_the_corners_of_the_group_are_outer_corners() {
+        // One row: the first segment has the left corners, the last the right.
+        assert_eq!(outer(0, 3, 3), [true, false, false, true]);
+        assert_eq!(outer(1, 3, 3), [false; 4]);
+        assert_eq!(outer(2, 3, 3), [false, true, true, false]);
+        assert_eq!(outer(0, 1, 1), [true; 4]);
+
+        // Two rows of two: each segment has one corner of the group.
+        assert_eq!(outer(0, 4, 2), [true, false, false, false]);
+        assert_eq!(outer(1, 4, 2), [false, true, false, false]);
+        assert_eq!(outer(2, 4, 2), [false, false, false, true]);
+        assert_eq!(outer(3, 4, 2), [false, false, true, false]);
+
+        // The last segment of an incomplete row reaches the end of the row.
+        assert_eq!(outer(1, 3, 2), [false, true, false, false]);
+        assert_eq!(outer(2, 3, 2), [false, false, true, true]);
+
+        // One column: the first segment has the top corners, the last the bottom.
+        assert_eq!(outer(0, 3, 1), [true, true, false, false]);
+        assert_eq!(outer(1, 3, 1), [false; 4]);
+        assert_eq!(outer(2, 3, 1), [false, false, true, true]);
+    }
+
+    #[test]
+    fn segment_corners_follow_selection_and_press() {
         // The outside of the group stays fully rounded whatever happens.
         for (selection, press) in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0), (0.4, 0.7)] {
             assert_eq!(radius(true, selection, press), 22.0);
@@ -787,8 +871,8 @@ mod tests {
     fn segment_radius_changes_in_one_direction_only() {
         let steps = || (0..=20).map(|step| step as f32 / 20.0);
         for fixed in steps() {
-            // Selecting only ever rounds a side further, pressing only ever
-            // tightens it.
+            // Selecting only ever rounds a corner further, pressing only
+            // ever tightens it.
             let selecting: Vec<f32> = steps().map(|t| radius(false, t, fixed)).collect();
             assert!(selecting.windows(2).all(|pair| pair[0] <= pair[1]), "{selecting:?}");
             let pressing: Vec<f32> = steps().map(|t| radius(false, fixed, t)).collect();
@@ -802,9 +886,9 @@ mod tests {
     #[test]
     fn a_short_segment_never_rounds_past_a_pill() {
         // Half the height is below the inner radius.
-        assert_eq!(side_radius(6.0, 8.0, 4.0, false, 0.0, 0.0), 6.0);
-        assert_eq!(side_radius(6.0, 8.0, 4.0, false, 1.0, 0.0), 6.0);
-        assert_eq!(side_radius(3.0, 8.0, 4.0, false, 0.0, 1.0), 3.0);
+        assert_eq!(corner_radius(6.0, 8.0, 4.0, false, 0.0, 0.0), 6.0);
+        assert_eq!(corner_radius(6.0, 8.0, 4.0, false, 1.0, 0.0), 6.0);
+        assert_eq!(corner_radius(3.0, 8.0, 4.0, false, 0.0, 1.0), 3.0);
     }
 
     #[test]
@@ -852,6 +936,7 @@ mod tests {
         group_focus: Option<FocusHandle>,
         size: ControlSize,
         segment_width: SegmentWidth,
+        columns: Option<usize>,
         full_width: bool,
         clicks_after: usize,
         group: Probe,
@@ -875,6 +960,7 @@ mod tests {
                 group_focus: None,
                 size: ControlSize::Regular,
                 segment_width: SegmentWidth::Content,
+                columns: None,
                 full_width: false,
                 clicks_after: 0,
                 group: Probe::default(),
@@ -900,6 +986,9 @@ mod tests {
                 }));
             if self.full_width {
                 group = group.full_width();
+            }
+            if let Some(columns) = self.columns {
+                group = group.columns(columns);
             }
             if let Some(handle) = &self.group_focus {
                 group = group.track_focus(handle);
@@ -1319,6 +1408,68 @@ mod tests {
                     assert_eq!(selected(&mut stage), Some(mode), "{full_width} {boundary}");
                 }
             }
+        }
+    }
+
+    #[gpui::test]
+    fn columns_lay_the_segments_out_in_rows_of_equal_cells(cx: &mut TestAppContext) {
+        let tokens = Tokens::DEFAULT;
+        let (target, gap) = (px(tokens.controls.min_target), px(tokens.segments.gap));
+        let mut stage = open(cx, |harness| {
+            harness.columns = Some(2);
+            harness.full_width = true;
+            harness.reports_adaptive = true;
+        });
+        let group = stage.read(|harness| measured(&harness.group));
+        assert_eq!(group.size, gpui::size(px(580.), target * 2. + gap));
+        let cells: Vec<Bounds<Pixels>> = (0..4)
+            .map(|index| stage.semantics(segment_id(&"mode".into(), index, None)).bounds())
+            .collect();
+        let cell = gpui::size((px(580.) - gap) / 2., target);
+        assert!(cells.iter().all(|bounds| bounds.size == cell), "{cells:?}");
+        assert_eq!(cells[0].origin, group.origin);
+        assert_eq!(cells[1].top(), cells[0].top());
+        assert_eq!(cells[1].right(), group.right());
+        assert_eq!(cells[2].left(), cells[0].left());
+        assert_eq!(cells[2].top(), cells[0].bottom() + gap);
+        assert_eq!(cells[3].bottom_right(), group.bottom_right());
+
+        // The keys follow reading order across the rows.
+        stage.key("tab");
+        for _ in 0..2 {
+            stage.key("right");
+        }
+        assert_eq!(selected(&mut stage), Some(Mode::Ambient));
+        stage.key("up");
+        assert_eq!(selected(&mut stage), Some(Mode::Cancelling));
+    }
+
+    #[gpui::test]
+    fn the_last_segment_of_an_incomplete_row_reaches_its_end(cx: &mut TestAppContext) {
+        let mut stage = open(cx, |harness| {
+            harness.columns = Some(2);
+            harness.full_width = true;
+        });
+        let group = stage.read(|harness| measured(&harness.group));
+        let last = stage.semantics(segment_id(&"mode".into(), 2, None)).bounds();
+        assert_eq!((last.left(), last.right()), (group.left(), group.right()));
+        assert_eq!(last.bottom(), group.bottom());
+    }
+
+    #[gpui::test]
+    fn columns_that_hold_every_segment_leave_a_single_row(cx: &mut TestAppContext) {
+        let widths = |stage: &mut Stage<'_, Harness>| -> Vec<Pixels> {
+            (0..3)
+                .map(|index| stage.semantics(segment_id(&"mode".into(), index, None)).bounds())
+                .map(|bounds| bounds.size.width)
+                .collect()
+        };
+        let mut plain = open(cx, |_| {});
+        let expected = (plain.read(|harness| measured(&harness.group)), widths(&mut plain));
+        for columns in [0, 3, 7] {
+            let mut stage = open(cx, |harness| harness.columns = Some(columns));
+            let found = (stage.read(|harness| measured(&harness.group)), widths(&mut stage));
+            assert_eq!(found, expected, "{columns}");
         }
     }
 
