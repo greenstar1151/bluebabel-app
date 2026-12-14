@@ -452,7 +452,8 @@ impl<W: Write + Send> Engine for Recorder<W> {
     }
 }
 
-/// Writes one complete line at a time, so an interrupted recording ends on a step boundary.
+/// Hands the sink one whole line at a time. A write that fails partway can leave the
+/// start of a line at the end of the text, which [`Trace::parse`] leaves out.
 fn write_line(sink: &mut impl Write, record: &impl Serialize) -> io::Result<()> {
     let mut line = serde_json::to_vec(record)?;
     line.push(b'\n');
@@ -493,7 +494,9 @@ pub struct Trace {
 }
 
 impl Trace {
-    /// Parses a header line followed by step lines. Blank lines are skipped.
+    /// Parses a header line followed by step lines. Blank lines are skipped. A final line
+    /// that lacks its newline and does not parse is a step the recorder could not finish
+    /// writing, and the steps before it form the trace.
     pub fn parse(text: &str) -> Result<Self, TraceError> {
         let mut lines = text
             .lines()
@@ -501,20 +504,24 @@ impl Trace {
             .map(|(index, line)| (index + 1, line))
             .filter(|(_, line)| !line.trim().is_empty());
         let syntax = |line| move |source| TraceError::Syntax { line, source };
-        let (line, text) = lines.next().ok_or(TraceError::Empty)?;
-        let header: Header = serde_json::from_str(text).map_err(syntax(line))?;
+        let (line, record) = lines.next().ok_or(TraceError::Empty)?;
+        let header: Header = serde_json::from_str(record).map_err(syntax(line))?;
         if header.trace != FORMAT || header.spec != SPEC {
             return Err(TraceError::UnsupportedVersion {
                 trace: header.trace,
                 spec: header.spec,
             });
         }
-        let steps = lines
-            .map(|(line, text)| {
-                let step: Step = serde_json::from_str(text).map_err(syntax(line))?;
-                Ok(Step { line, ..step })
-            })
-            .collect::<Result<_, _>>()?;
+        let unfinished = !text.ends_with('\n');
+        let mut steps = Vec::new();
+        let mut lines = lines.peekable();
+        while let Some((line, record)) = lines.next() {
+            match serde_json::from_str::<Step>(record) {
+                Ok(step) => steps.push(Step { line, ..step }),
+                Err(_) if unfinished && lines.peek().is_none() => break,
+                Err(source) => return Err(syntax(line)(source)),
+            }
+        }
         Ok(Self { header, steps })
     }
 

@@ -322,6 +322,31 @@ fn blank_lines_keep_the_line_numbers_of_the_steps_around_them() {
 }
 
 #[test]
+fn a_step_cut_off_by_a_failed_write_is_left_out_of_the_trace() {
+    let recorded = recorded_session();
+    let complete = Trace::parse(&recorded).unwrap();
+    // The text ends partway through the fifth step, with no newline after it.
+    let cut = recorded
+        .find(r#"{"at_ms":2500,"input":{"type":"timer_fired""#)
+        .unwrap()
+        + 30;
+    let trace = Trace::parse(&recorded[..cut]).unwrap();
+    assert_eq!(trace.steps, complete.steps[..4]);
+    trace.replay(&registry()).unwrap();
+
+    // A whole final step counts even when only its newline is missing.
+    let trace = Trace::parse(recorded.trim_end()).unwrap();
+    assert_eq!(trace.steps, complete.steps);
+
+    // A damaged line that was written out in full is still a fault.
+    let damaged = format!("{}\n", &recorded[..cut]);
+    assert!(matches!(
+        Trace::parse(&damaged),
+        Err(TraceError::Syntax { line: 6, .. })
+    ));
+}
+
+#[test]
 fn a_host_session_records_its_final_close() {
     let sink = Shared::default();
     let recorder = Recorder::start(Box::new(Counting::default()), sink.clone(), &header()).unwrap();
