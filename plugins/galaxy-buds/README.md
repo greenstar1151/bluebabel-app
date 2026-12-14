@@ -2,7 +2,15 @@
 
 The Galaxy Buds4 Pro profile reads battery levels, firmware version, earbud placement, and the active noise mode, and can switch between off, noise cancelling, ambient sound, and adaptive modes over the Galaxy RFCOMM service. The host selects it by the service UUID and the Bluetooth-assigned vendor and product IDs in the [manifest](plugin.toml), then resolves the RFCOMM channel from discovery.
 
-The engine waits passively for the headset's first valid status or mode report. On that report it publishes identity, requests firmware info (`0x26`), and marks the session ready. If no valid report arrives within 5 seconds of the connection opening, the engine ends the session. Battery and noise readings start unknown. A zero battery field means the component is absent. The extended status reader reports the earbud and case levels, the placement of each earbud and the active mode. Charging flags are decoded from short status reports. Mode changes send `0x78` and confirm on an attributable `0x42` acknowledgement, `0x77` mode notification, or matching `0x61` transition.
+The engine waits passively for the headset's first valid status or mode report. On that report it publishes identity, requests firmware info (`0x26`), and marks the session ready. If no valid report arrives within 5 seconds of the connection opening, the engine ends the session. Battery and noise readings start unknown. The short status (`0x60`) and extended status (`0x61`) reports carry the battery levels and the placement of each earbud, and the extended status also carries the active mode. Mode changes send `0x78` and confirm on an attributable `0x42` acknowledgement, `0x77` mode notification, or matching `0x61` transition.
+
+## Battery and charging
+
+The short status carries the levels of the left earbud, the right earbud and the case in payload bytes 1, 2 and 6. The extended status carries them in bytes 2, 3 and 7. A zero level means the component is absent, with one exception: the extended status can report a case level of zero while short status reports state one, so its zero keeps the case level the engine already holds.
+
+Both reports state which earbuds are charging. Byte 7 of the short status and byte 43 of the extended status hold the same flags, `0x10` for the left earbud and `0x04` for the right. Only the short status has been seen to set the case flag (`0x01`), so the case's charging state is unknown until a short status arrives and follows the latest one afterwards. An extended status that ends before byte 43 keeps the earbud flags of the report before it. The mode notification (`0x77`) carries nothing about the batteries.
+
+These offsets come from sessions traced on macOS with Buds4 Pro firmware `R640XXU0AZD2` in which each earbud went into and out of the open case, alone and together. Across their extended status reports byte 43 set only the two earbud flags, and each flag followed its earbud into and out of the case, at times one report behind the placement byte.
 
 ## Placement and restrictions
 

@@ -22,6 +22,11 @@ const WORN: u8 = 1;
 const REMOVED: u8 = 2;
 const IN_CASE: u8 = 3;
 
+// The charging flags of a status report.
+const LEFT_CHARGING: u8 = 0x10;
+const RIGHT_CHARGING: u8 = 0x04;
+const CASE_CHARGING: u8 = 0x01;
+
 const MODES: [(&str, &str, NoiseTag); 4] = [
     ("off", "Off", NoiseTag::Off),
     ("cancelling", "Noise cancelling", NoiseTag::Cancelling),
@@ -56,6 +61,12 @@ pub(crate) struct GalaxyBuds {
     single_earbud_control: Option<bool>,
     published_placement: Vec<PlacementReading>,
     published_restrictions: Restrictions,
+    /// Levels of the left earbud, the right earbud and the case. Zero is an absent component.
+    levels: [u8; 3],
+    /// The charging flags of the earbuds, from the latest report that carried them.
+    earbuds_charging: Option<u8>,
+    /// Only the short status report states whether the case is charging.
+    case_charging: Option<bool>,
     pending: Option<PendingWrite>,
     orphaned_target: Option<u8>,
 }
@@ -75,6 +86,9 @@ impl GalaxyBuds {
             single_earbud_control: None,
             published_placement: Vec::new(),
             published_restrictions: [None; 4],
+            levels: [0; 3],
+            earbuds_charging: None,
+            case_charging: None,
             pending: None,
             orphaned_target: None,
         }
@@ -104,6 +118,30 @@ impl GalaxyBuds {
     fn noise(&mut self, mode: u8) -> Effect {
         self.published_restrictions = self.restrictions();
         noise(mode, self.published_restrictions)
+    }
+
+    /// The battery section as the reports so far describe it. A report replaces only
+    /// what it states, so the section keeps the rest from earlier reports.
+    fn battery(&self) -> Effect {
+        let earbud = |mask| self.earbuds_charging.map(|flags| flags & mask != 0);
+        let readings = [
+            (Component::Left, earbud(LEFT_CHARGING)),
+            (Component::Right, earbud(RIGHT_CHARGING)),
+            (Component::Case, self.case_charging),
+        ]
+        .into_iter()
+        .zip(self.levels)
+        .filter(|(_, level)| *level != 0)
+        .map(|((component, charging), level)| BatteryReading {
+            component,
+            percent: (level <= 100).then_some(level),
+            charging,
+        })
+        .collect();
+        Effect::Publish(Section::Battery(Battery {
+            availability: Availability::Available,
+            readings,
+        }))
     }
 
     /// Records what a report says about placement and the single earbud setting, and
@@ -236,7 +274,10 @@ impl GalaxyBuds {
             match (id, payload.as_slice()) {
                 (STATUS, [_, left, right, _, _, placement, case, charging, ..]) => {
                     self.mark_observed(&mut became_ready, &mut effects);
-                    effects.push(battery([*left, *right, *case], Some(*charging)));
+                    self.levels = [*left, *right, *case];
+                    self.earbuds_charging = Some(*charging);
+                    self.case_charging = Some(*charging & CASE_CHARGING != 0);
+                    effects.push(self.battery());
                     self.observe_placement(Some(*placement), None, &mut effects);
                     self.refresh_restrictions(&mut effects);
                 }
@@ -261,7 +302,16 @@ impl GalaxyBuds {
                     ],
                 ) => {
                     self.mark_observed(&mut became_ready, &mut effects);
-                    effects.push(battery([*left, *right, *case], None));
+                    // This report sends zero for the case level at times when the short
+                    // status goes on reporting one, so its zero says nothing about the case.
+                    let case = if *case == 0 { self.levels[2] } else { *case };
+                    self.levels = [*left, *right, case];
+                    // Byte 43 of the report holds the earbud flags of the short status.
+                    // It has not been seen to set the case flag.
+                    if let Some(flags) = tail.get(29) {
+                        self.earbuds_charging = Some(*flags);
+                    }
+                    effects.push(self.battery());
                     // The single earbud setting is byte 28 of the report.
                     let setting = tail.get(14).copied();
                     self.observe_placement(Some(*placement), setting, &mut effects);
@@ -386,28 +436,6 @@ fn parse_firmware(payload: &[u8]) -> Option<String> {
     (!text.is_empty()).then(|| text.to_owned())
 }
 
-fn battery(levels: [u8; 3], charging: Option<u8>) -> Effect {
-    let readings = [
-        (Component::Left, 0x10),
-        (Component::Right, 0x04),
-        (Component::Case, 0x01),
-    ]
-    .into_iter()
-    .zip(levels)
-    // A zero level in a Galaxy report means the component is absent.
-    .filter(|(_, level)| *level != 0)
-    .map(|((component, mask), level)| BatteryReading {
-        component,
-        percent: (level <= 100).then_some(level),
-        charging: charging.map(|flags| flags & mask != 0),
-    })
-    .collect();
-    Effect::Publish(Section::Battery(Battery {
-        availability: Availability::Available,
-        readings,
-    }))
-}
-
 fn noise(mode: u8, restrictions: Restrictions) -> Effect {
     let current = MODES.get(usize::from(mode)).map(|(id, _, _)| (*id).into());
     let options = MODES
@@ -452,6 +480,22 @@ mod tests {
         Some(Restriction::NeedsWorn),
         Some(Restriction::NeedsWorn),
     ];
+
+    /// A battery publication of components with their level and charging state.
+    fn battery(readings: &[(Component, u8, Option<bool>)]) -> Effect {
+        let readings = readings
+            .iter()
+            .map(|&(component, percent, charging)| BatteryReading {
+                component,
+                percent: Some(percent),
+                charging,
+            })
+            .collect();
+        Effect::Publish(Section::Battery(Battery {
+            availability: Availability::Available,
+            readings,
+        }))
+    }
 
     fn placement(states: [PlacementState; 2]) -> Effect {
         let readings = [Component::Left, Component::Right]
@@ -609,7 +653,11 @@ mod tests {
             assert_eq!(
                 engine.step(Input::Received(&extended_status(0x22, 0, setting))),
                 [
-                    battery([96, 96, 0], None),
+                    battery(&[
+                        (Component::Left, 96, Some(false)),
+                        (Component::Right, 96, Some(false)),
+                        (Component::Case, 71, Some(false)),
+                    ]),
                     placement([Removed, Removed]),
                     super::noise(0, NEEDS_WORN),
                 ]
@@ -658,16 +706,6 @@ mod tests {
                 },
             ]
         );
-    }
-
-    fn battery_section(effects: &[Effect]) -> &Battery {
-        effects
-            .iter()
-            .find_map(|effect| match effect {
-                Effect::Publish(Section::Battery(battery)) => Some(battery),
-                _ => None,
-            })
-            .unwrap_or_else(|| panic!("expected a battery publication, got {effects:?}"))
     }
 
     #[test]
@@ -805,23 +843,26 @@ mod tests {
     }
 
     #[test]
-    fn replaces_battery_readings_without_assuming_extended_charging() {
+    fn an_extended_status_replaces_what_it_states_and_keeps_the_rest() {
+        use Component::{Case, Left, Right};
+
         let mut engine = create_engine("buds4-pro").unwrap();
         engine.step(Input::Opened);
         let short = test_frame(STATUS, &[1, 50, 62, 1, 1, 0, 80, 0x15], 0);
         let effects = engine.step(Input::Received(&short));
-        assert!(
-            battery_section(&effects)
-                .readings
-                .iter()
-                .all(|r| r.charging == Some(true))
-        );
+        assert!(effects.contains(&battery(&[
+            (Left, 50, Some(true)),
+            (Right, 62, Some(true)),
+            (Case, 80, Some(true)),
+        ])));
 
-        let mut extended = [0; 43];
+        // The report states the earbud levels and flags. Its case level is zero and its
+        // flags leave out the case, so the case keeps what the short status stated.
+        let mut extended = [0; 44];
         extended[2] = 0xff;
         extended[3] = 42;
         extended[12] = 3;
-        extended[42] = 0x15;
+        extended[43] = 0x10;
         let frame = test_frame(EXTENDED_STATUS, &extended, 0xc400);
         let effects = engine.step(Input::Received(&frame));
         assert_eq!(
@@ -831,14 +872,19 @@ mod tests {
                     availability: Availability::Available,
                     readings: vec![
                         BatteryReading {
-                            component: Component::Left,
+                            component: Left,
                             percent: None,
-                            charging: None
+                            charging: Some(true)
                         },
                         BatteryReading {
-                            component: Component::Right,
+                            component: Right,
                             percent: Some(42),
-                            charging: None
+                            charging: Some(false)
+                        },
+                        BatteryReading {
+                            component: Case,
+                            percent: Some(80),
+                            charging: Some(true)
                         },
                     ],
                 })),
@@ -846,11 +892,83 @@ mod tests {
             ]
         );
 
+        // A report cut short of the flags keeps the earbud flags as well.
+        extended[2] = 70;
+        let frame = test_frame(EXTENDED_STATUS, &extended[..14], 0);
+        let effects = engine.step(Input::Received(&frame));
+        assert_eq!(
+            effects[0],
+            battery(&[
+                (Left, 70, Some(true)),
+                (Right, 42, Some(false)),
+                (Case, 80, Some(true)),
+            ])
+        );
+
+        // A zero earbud level removes that earbud. The case level stays known.
         extended[2] = 0;
         extended[3] = 0;
         let frame = test_frame(EXTENDED_STATUS, &extended[..14], 0);
         let effects = engine.step(Input::Received(&frame));
-        assert!(battery_section(&effects).readings.is_empty());
+        assert_eq!(effects[0], battery(&[(Case, 80, Some(true))]));
+
+        // A case level in an extended status replaces the kept one.
+        extended[7] = 64;
+        let frame = test_frame(EXTENDED_STATUS, &extended[..14], 0);
+        let effects = engine.step(Input::Received(&frame));
+        assert_eq!(effects[0], battery(&[(Case, 64, Some(true))]));
+    }
+
+    #[test]
+    fn charging_is_unknown_until_a_report_states_it() {
+        use Component::{Case, Left, Right};
+
+        let mut engine = create_engine("buds4-pro").unwrap();
+        engine.step(Input::Opened);
+
+        // An extended status cut short of the flags states no charging.
+        let mut extended = [0; 62];
+        (extended[2], extended[3], extended[7]) = (96, 96, 71);
+        let frame = test_frame(EXTENDED_STATUS, &extended[..14], 0);
+        let effects = engine.step(Input::Received(&frame));
+        assert!(effects.contains(&battery(&[
+            (Left, 96, None),
+            (Right, 96, None),
+            (Case, 71, None),
+        ])));
+
+        // A whole one states it for the earbuds and not for the case.
+        extended[43] = 0x04;
+        let frame = test_frame(EXTENDED_STATUS, &extended, 0);
+        let effects = engine.step(Input::Received(&frame));
+        assert_eq!(
+            effects[0],
+            battery(&[
+                (Left, 96, Some(false)),
+                (Right, 96, Some(true)),
+                (Case, 71, None),
+            ])
+        );
+
+        // A mode notification carries nothing about the batteries.
+        let effects = engine.step(Input::Received(&mode_update(0, 0x23, 0)));
+        assert!(
+            effects
+                .iter()
+                .all(|effect| !matches!(effect, Effect::Publish(Section::Battery(_))))
+        );
+
+        // A short status states the case as well.
+        let short = test_frame(STATUS, &[1, 96, 96, 1, 1, 0x23, 71, 0x05], 0);
+        let effects = engine.step(Input::Received(&short));
+        assert_eq!(
+            effects[0],
+            battery(&[
+                (Left, 96, Some(false)),
+                (Right, 96, Some(true)),
+                (Case, 71, Some(true)),
+            ])
+        );
     }
 
     #[test]
