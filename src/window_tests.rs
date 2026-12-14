@@ -74,6 +74,7 @@ fn cmd_w_closes_after_the_focused_connection_button_disappears(cx: &mut TestAppC
 fn preview_window_renders_battery_and_noise_control_group(cx: &mut TestAppContext) {
     use bluebabel_device_contract::{
         Availability, Battery, BatteryReading, Component, Identity, Noise, NoiseOption, NoiseTag,
+        WriteLevel,
     };
 
     use super::DeviceSnapshot;
@@ -104,13 +105,13 @@ fn preview_window_renders_battery_and_noise_control_group(cx: &mut TestAppContex
                 NoiseOption {
                     id: "off".into(),
                     label: "Off".into(),
-                    selectable: false,
+                    write: WriteLevel::None,
                     tag: Some(NoiseTag::Off),
                 },
                 NoiseOption {
                     id: "cancelling".into(),
                     label: "Noise cancelling".into(),
-                    selectable: false,
+                    write: WriteLevel::None,
                     tag: Some(NoiseTag::Cancelling),
                 },
             ],

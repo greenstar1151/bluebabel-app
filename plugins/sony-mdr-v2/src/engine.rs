@@ -1,7 +1,7 @@
 use super::tandem::{self, ACK, DATA, DATA2, Decoder, Frame};
 use crate::mdr::{self, Message, Mode, NoiseSettings};
 use bluebabel_device_contract::{
-    Availability, Battery, Effect, Engine, Identity, Input, Section, WriteOutcome,
+    Availability, Battery, Effect, EndReason, Engine, Identity, Input, Section, WriteOutcome,
 };
 use std::collections::VecDeque;
 
@@ -272,17 +272,19 @@ impl SonyMdrV2 {
         self.pump(out);
     }
 
-    fn end(&mut self, out: &mut Vec<Effect>) {
+    fn end(&mut self, reason: EndReason, out: &mut Vec<Effect>) {
         self.phase = Phase::Ended;
-        out.push(Effect::End);
+        out.push(Effect::End(reason));
     }
 
     fn timeout(&mut self, key: &str, out: &mut Vec<Effect>) {
         match key {
-            HANDSHAKE if self.phase != Phase::Ready => self.end(out),
-            ACK_DRAIN if self.flight.as_ref().is_some_and(|f| f.retired) => self.end(out),
+            HANDSHAKE if self.phase != Phase::Ready => self.end(EndReason::Unresponsive, out),
+            ACK_DRAIN if self.flight.as_ref().is_some_and(|f| f.retired) => {
+                self.end(EndReason::Unresponsive, out)
+            }
             READ_DRAIN if matches!(self.read, Some(Read::Verify(id)) if self.write.is_none_or(|w| w.id != id)) => {
-                self.end(out)
+                self.end(EndReason::Unresponsive, out)
             }
             READ_RETRY => {
                 if let Some(write) = &mut self.write
@@ -297,7 +299,7 @@ impl SonyMdrV2 {
                     return;
                 };
                 if flight.attempts == MAX_ATTEMPTS {
-                    self.end(out);
+                    self.end(EndReason::Unresponsive, out);
                 } else {
                     flight.attempts += 1;
                     out.push(Effect::Send(flight.bytes.clone()));
@@ -402,7 +404,7 @@ impl SonyMdrV2 {
             (DATA, Message::UnsupportedProtocol | Message::Protocol { table1: false, .. })
                 if self.phase == Phase::Protocol =>
             {
-                self.end(out)
+                self.end(EndReason::Unsupported, out)
             }
             (DATA, Message::Support(entries)) => {
                 if let Phase::Support { second_table } = self.phase {

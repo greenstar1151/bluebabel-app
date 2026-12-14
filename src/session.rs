@@ -9,10 +9,24 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use bluebabel_device_contract::{
-    Availability, CloseReason, Effect, Engine, Input, RequestId, Section, WriteOutcome,
+    Availability, CloseReason, Effect, EndReason, Engine, Input, RequestId, Section, WriteLevel,
+    WriteOutcome,
 };
 
 use crate::DeviceSnapshot;
+
+/// How long an engine has to report `Ready` after `Opened`. Engines can plan their
+/// own handshake budgets within the contract's 10,000 ms minimum for this deadline.
+pub const READY_TIMEOUT_MS: u32 = 10_000;
+
+/// Whether the host accepts a request for an option at this write level.
+pub fn accepts_write(level: WriteLevel, experimental_writes: bool) -> bool {
+    match level {
+        WriteLevel::Verified => true,
+        WriteLevel::Experimental => experimental_writes,
+        WriteLevel::None => false,
+    }
+}
 
 /// Identifies the connection that registered a transport callback.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -70,7 +84,10 @@ pub struct Session {
     snapshot: DeviceSnapshot,
     publications: Publications,
     ready: bool,
+    ready_deadline: Option<Wakeup>,
+    experimental_writes: bool,
     closed: Option<CloseReason>,
+    end_reason: Option<EndReason>,
     outgoing: VecDeque<Vec<u8>>,
     written: usize,
     timers: HashMap<String, Wakeup>,
@@ -87,15 +104,26 @@ impl Session {
         let id = NEXT
             .try_update(Ordering::Relaxed, Ordering::Relaxed, |n| n.checked_add(1))
             .expect("session generation exhausted");
+        let generation = Generation(id);
+        // Sequence zero precedes every engine timer and request deadline, and leaves
+        // their numbering independent of the ready deadline.
+        let ready_deadline = Wakeup {
+            at: clock() + Duration::from_millis(u64::from(READY_TIMEOUT_MS)),
+            generation,
+            sequence: 0,
+        };
         let mut session = Self {
-            generation: Generation(id),
+            generation,
             engine: Some(engine),
             clock: Box::new(clock),
             sequence: 0,
             snapshot: DeviceSnapshot::default(),
             publications: Publications::default(),
             ready: false,
+            ready_deadline: Some(ready_deadline),
+            experimental_writes: false,
             closed: None,
+            end_reason: None,
             outgoing: VecDeque::new(),
             written: 0,
             timers: HashMap::new(),
@@ -113,8 +141,19 @@ impl Session {
         self.closed
     }
 
+    /// The reason an engine gave when the generation closed with `EngineEnd`.
+    pub fn end_reason(&self) -> Option<EndReason> {
+        self.end_reason
+    }
+
     pub fn is_ready(&self) -> bool {
         self.ready
+    }
+
+    /// Records the user's opt-in for options the plugin has not verified on this model.
+    /// The engine receives no input for it.
+    pub fn set_experimental_writes(&mut self, enabled: bool) {
+        self.experimental_writes = enabled;
     }
 
     /// The latest complete sections. After close these are the generation's last known readings.
@@ -201,7 +240,7 @@ impl Session {
         Err(error)
     }
 
-    /// Dispatches a selectable option ID, even when it equals the observed mode.
+    /// Dispatches an eligible option ID, even when it equals the observed mode.
     /// The event loop can poll the result after dispatch or hand it to another task.
     pub fn set_mode(
         &mut self,
@@ -213,7 +252,10 @@ impl Session {
         }
         let noise = &self.snapshot.noise;
         if noise.availability != Availability::Available
-            || !noise.options.iter().any(|o| o.id == option && o.selectable)
+            || !noise
+                .options
+                .iter()
+                .any(|o| o.id == option && accepts_write(o.write, self.experimental_writes))
         {
             return Err(RequestError::Unavailable);
         }
@@ -237,12 +279,14 @@ impl Session {
         Ok(ModeRequest { id, result })
     }
 
-    /// Earliest outstanding engine timer or request deadline, in arm order for ties.
+    /// Earliest outstanding engine timer, request deadline or ready deadline, in arm
+    /// order for ties.
     pub fn next_wakeup(&self) -> Option<Wakeup> {
         self.timers
             .values()
             .copied()
             .chain(self.pending.as_ref().map(|p| p.deadline))
+            .chain(self.ready_deadline)
             .min()
     }
 
@@ -252,7 +296,9 @@ impl Session {
         if wakeup.generation != self.generation || wakeup.at > (self.clock)() {
             return;
         }
-        if let Some(pending) = self.pending.take_if(|p| p.deadline == wakeup) {
+        if self.ready_deadline == Some(wakeup) {
+            self.close(self.generation, CloseReason::ReadyTimeout);
+        } else if let Some(pending) = self.pending.take_if(|p| p.deadline == wakeup) {
             self.step(Input::Expired(pending.id));
             let _ = pending.result.send(RequestOutcome::Unconfirmed);
         } else if let Some(key) = self
@@ -297,7 +343,10 @@ impl Session {
                 Effect::Cancel(key) => {
                     self.timers.remove(&key);
                 }
-                Effect::Ready => self.ready = true,
+                Effect::Ready => {
+                    self.ready = true;
+                    self.ready_deadline = None;
+                }
                 Effect::Publish(section) => {
                     match &section {
                         Section::Identity(_) => self.publications.identity = true,
@@ -311,7 +360,8 @@ impl Session {
                         completed = Some((p.result, RequestOutcome::Engine(outcome)));
                     }
                 }
-                Effect::End => {
+                Effect::End(reason) => {
+                    self.end_reason = Some(reason);
                     end = true;
                     break;
                 }
@@ -335,6 +385,7 @@ impl Session {
         };
         self.closed = Some(reason);
         self.ready = false;
+        self.ready_deadline = None;
         self.outgoing.clear();
         self.written = 0;
         self.timers.clear();

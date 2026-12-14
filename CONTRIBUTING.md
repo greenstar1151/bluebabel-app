@@ -2,9 +2,9 @@
 
 ## Proposing a contract change
 
-Describe the device behavior that motivates the change and what an independent host and engine should observe. Include a small input sequence, its expected results, and the effect on an existing plugin. Start with the [compatibility rules](spec/0.1/README.md#compatibility) when choosing a target version.
+Describe the device behavior that motivates the change and what an independent host and engine should observe. Include a small input sequence, its expected results, and the effect on an existing plugin. Start with the [compatibility rules](spec/0.2/README.md#compatibility) when choosing a target version.
 
-Keep the specification, schema, examples and [conformance cases](spec/0.1/conformance.md) consistent. The schema tests cover the example manifest and rejected inputs. Device selection and session conformance use the behavioral cases linked above. Run the manifest checks from the repository root with `uv run tests/test_manifest.py`. With Python 3.11 or newer and the script's declared `jsonschema` dependency installed, `python3 tests/test_manifest.py` runs the same checks.
+Keep the specification, schema, examples and [conformance cases](spec/0.2/conformance.md) consistent. The schema tests cover the example manifest and rejected inputs. Device selection and session conformance use the behavioral cases linked above. Run the manifest checks from the repository root with `uv run tests/test_manifest.py`. With Python 3.11 or newer and the script's declared `jsonschema` dependency installed, `python3 tests/test_manifest.py` runs the same checks.
 
 ## Contributing device evidence
 

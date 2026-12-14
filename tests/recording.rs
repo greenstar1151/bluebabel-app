@@ -3,7 +3,7 @@ use bluebabel_app::{
     registry::{Registration, Registry},
 };
 
-const EXAMPLE: &str = include_str!("../spec/0.1/examples/plugin.toml");
+const EXAMPLE: &str = include_str!("../spec/0.2/examples/plugin.toml");
 const DISCOVERY: &str = r#"services = ["3dc1457e-80ba-4383-a3ae-7ec2ac8646ed"]"#;
 
 fn selection_only(manifest: &'static str) -> Registration {
@@ -37,7 +37,7 @@ fn a_recording_without_a_matching_service_has_no_engine() {
 #[test]
 fn equally_specific_profiles_leave_the_recording_unclaimed() {
     let rival = r#"
-format = "0.1"
+format = "0.2"
 id = "alternative"
 version = "1.0.0"
 [[model]]

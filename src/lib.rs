@@ -22,6 +22,10 @@ use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use icons::{Icon, status_mark};
 use registry::{Registration, Registry};
+
+/// The app offers no opt-in for experimental writes, so options a plugin has not
+/// verified on the connected model stay read-only.
+const EXPERIMENTAL_WRITES: bool = false;
 pub use snapshot::{DeviceSnapshot, Recording};
 
 #[cfg(target_os = "macos")]
@@ -334,7 +338,9 @@ impl DeviceView {
                 .segments(options.iter().map(|option| {
                     Segment::new(option.id.clone(), option.label.clone())
                         .id(option.id.clone())
-                        .selectable(can_write && option.selectable)
+                        .selectable(
+                            can_write && session::accepts_write(option.write, EXPERIMENTAL_WRITES),
+                        )
                 }))
                 .selected(device.noise.current.clone())
                 .disabled(group_disabled);

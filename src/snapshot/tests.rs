@@ -2,7 +2,7 @@ use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
 use bluebabel_device_contract::{
-    Availability, BatteryReading, Component, Effect, Input, NoiseOption,
+    Availability, BatteryReading, Component, Effect, EndReason, Input, NoiseOption, WriteLevel,
 };
 
 use super::*;
@@ -69,13 +69,13 @@ fn replay_delivers_chunks_in_order_and_replaces_whole_sections() {
             NoiseOption {
                 id: "quiet".into(),
                 label: "Quiet".into(),
-                selectable: true,
+                write: WriteLevel::Verified,
                 tag: None,
             },
             NoiseOption {
                 id: "outdoor".into(),
                 label: "Outdoor profile".into(),
-                selectable: true,
+                write: WriteLevel::Verified,
                 tag: None,
             },
         ],
@@ -147,7 +147,10 @@ fn replay_stops_on_end_and_keeps_earlier_publications() {
     };
     let (engine, events) = RecordingEngine::scripted([
         vec![],
-        vec![Effect::Publish(Section::Noise(noise.clone())), Effect::End],
+        vec![
+            Effect::Publish(Section::Noise(noise.clone())),
+            Effect::End(EndReason::Unsupported),
+        ],
     ]);
 
     let snapshot = Recording::replay_frames(engine, "ff\nzz\n").unwrap();
@@ -168,7 +171,7 @@ fn replay_stops_on_end_and_keeps_earlier_publications() {
 
 #[test]
 fn replay_honors_end_during_open() {
-    let (engine, events) = RecordingEngine::scripted([vec![Effect::End]]);
+    let (engine, events) = RecordingEngine::scripted([vec![Effect::End(EndReason::Unresponsive)]]);
 
     let snapshot = Recording::replay_frames(engine, "ff\n").unwrap();
 

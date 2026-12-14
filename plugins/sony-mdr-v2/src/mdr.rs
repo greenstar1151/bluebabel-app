@@ -1,5 +1,5 @@
 use bluebabel_device_contract::{
-    Availability, BatteryReading, Component, Noise, NoiseOption, NoiseTag,
+    Availability, BatteryReading, Component, Noise, NoiseOption, NoiseTag, WriteLevel,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,7 +24,7 @@ impl Mode {
         Self::ALL.into_iter().find(|mode| mode.id() == id)
     }
 
-    fn option(self, selectable: bool) -> NoiseOption {
+    fn option(self, writable: bool) -> NoiseOption {
         let (label, tag) = match self {
             Self::Off => ("Off", NoiseTag::Off),
             Self::Cancelling => ("Noise cancelling", NoiseTag::Cancelling),
@@ -33,7 +33,12 @@ impl Mode {
         NoiseOption {
             id: self.id().into(),
             label: label.into(),
-            selectable,
+            // The plugin's device evidence covers every mode of its registered model.
+            write: if writable {
+                WriteLevel::Verified
+            } else {
+                WriteLevel::None
+            },
             tag: Some(tag),
         }
     }
@@ -68,12 +73,12 @@ impl NoiseSettings {
 pub(crate) fn noise_state(
     settings: Option<NoiseSettings>,
     availability: Availability,
-    selectable: bool,
+    writable: bool,
 ) -> Noise {
     match settings {
         Some(settings) => Noise {
             availability,
-            options: Mode::ALL.map(|mode| mode.option(selectable)).into(),
+            options: Mode::ALL.map(|mode| mode.option(writable)).into(),
             current: Some(settings.mode().id().into()),
         },
         None => Noise {

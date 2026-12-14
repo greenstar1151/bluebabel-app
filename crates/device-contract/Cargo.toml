@@ -1,6 +1,6 @@
 [package]
 name = "bluebabel-device-contract"
-version = "0.1.0"
+version = "0.2.0"
 description = "Native Rust binding for the BlueBabel device plugin contract"
 edition.workspace = true
 license.workspace = true

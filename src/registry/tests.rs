@@ -2,7 +2,7 @@ use bluebabel_device_contract::{Effect, Input};
 
 use super::*;
 
-const EXAMPLE: &str = include_str!("../../spec/0.1/examples/plugin.toml");
+const EXAMPLE: &str = include_str!("../../spec/0.2/examples/plugin.toml");
 const SERVICE: Uuid = Uuid::from_u128(0x3dc1_457e_80ba_4383_a3ae_7ec2_ac86_46ed);
 const STUDIO_PNP: Pnp = Pnp {
     source: PnpSource::Usb,
@@ -10,7 +10,7 @@ const STUDIO_PNP: Pnp = Pnp {
     product: 1,
 };
 const GENERIC: &str = r#"
-format = "0.1"
+format = "0.2"
 id = "generic-audio"
 version = "1.0.0"
 
@@ -19,7 +19,7 @@ id = "family"
 service_uuid = "3dc1457e-80ba-4383-a3ae-7ec2ac8646ed"
 "#;
 const RIVAL_STUDIO: &str = r#"
-format = "0.1"
+format = "0.2"
 id = "rival-audio"
 version = "9.0.0"
 
@@ -29,13 +29,23 @@ service_uuid = "3dc1457e-80ba-4383-a3ae-7ec2ac8646ed"
 pnp = { source = "usb", vendor = 0x1234, product = 1 }
 "#;
 const UNSUPPORTED: &str = r#"
-format = "0.2"
+format = "0.1"
 id = "example-audio"
 version = "9.0.0"
 
 [[model]]
 id = "family"
 service_uuid = "3dc1457e-80ba-4383-a3ae-7ec2ac8646ed"
+"#;
+const BASE_UUID_WITH_VENDOR_ONLY: &str = r#"
+format = "0.2"
+id = "serial-audio"
+version = "1.0.0"
+
+[[model]]
+id = "serial"
+service_uuid = "00001101-0000-1000-8000-00805f9b34fb"
+pnp = { source = "usb", vendor = 0x1234 }
 "#;
 
 fn selection_only(manifest: &'static str) -> Registration {
@@ -70,36 +80,51 @@ pnp = { source = "usb", vendor = 0x1234, product = 1 }
     assert_eq!(profile.service_uuid(), SERVICE);
 }
 
+fn selected_model<'a>(selection: Selection<'a>) -> Option<&'a str> {
+    match selection {
+        Selection::Matched(profile) => Some(profile.model_id()),
+        _ => None,
+    }
+}
+
 #[test]
-fn specific_profile_requires_the_service_and_the_entire_pnp_id() {
+fn a_profile_matches_only_when_all_of_its_predicates_do() {
     let registry = Registry::new(&[selection_only(EXAMPLE)]);
-    let pnp_cases = [
-        None,
-        Some(Pnp {
-            source: PnpSource::Bluetooth,
-            ..STUDIO_PNP
-        }),
-        Some(Pnp {
-            vendor: 0x5678,
-            ..STUDIO_PNP
-        }),
-        Some(Pnp {
-            product: 2,
-            ..STUDIO_PNP
-        }),
+    // PnP fact, selection from a completed query, selection from retained records.
+    let cases = [
+        (Some(STUDIO_PNP), Some("studio"), Some("studio")),
+        (
+            Some(Pnp {
+                product: 2,
+                ..STUDIO_PNP
+            }),
+            Some("series"),
+            Some("series"),
+        ),
+        (
+            Some(Pnp {
+                source: PnpSource::Bluetooth,
+                ..STUDIO_PNP
+            }),
+            Some("family"),
+            None,
+        ),
+        (
+            Some(Pnp {
+                vendor: 0x5678,
+                ..STUDIO_PNP
+            }),
+            Some("family"),
+            None,
+        ),
+        (None, Some("family"), None),
     ];
-    for pnp in pnp_cases {
-        assert!(matches!(
-            registry.select_cached(&device(pnp)),
-            Selection::NoMatch
-        ));
-        assert!(matches!(
-            registry.select(&device(pnp)),
-            Selection::Matched(MatchedPlugin {
-                model_id: "family",
-                ..
-            })
-        ));
+    for (pnp, fresh, retained) in cases {
+        assert_eq!(selected_model(registry.select(&device(pnp))), fresh);
+        assert_eq!(
+            selected_model(registry.select_retained(&device(pnp))),
+            retained
+        );
     }
     let missing_service = DiscoveredDevice {
         services: vec![],
@@ -110,30 +135,30 @@ fn specific_profile_requires_the_service_and_the_entire_pnp_id() {
         Selection::NoMatch
     ));
     assert!(matches!(
-        registry.select_cached(&missing_service),
+        registry.select_retained(&missing_service),
         Selection::NoMatch
     ));
 }
 
 #[test]
-fn cached_selection_requires_a_unique_profile_with_matching_product_and_service() {
+fn retained_selection_requires_a_unique_profile_with_a_pnp_predicate() {
     let device = device(Some(STUDIO_PNP));
     let registry = Registry::new(&[GENERIC, EXAMPLE].map(selection_only));
-    let Selection::Matched(profile) = registry.select_cached(&device) else {
-        panic!("expected an exact match for the cached record");
+    let Selection::Matched(profile) = registry.select_retained(&device) else {
+        panic!("expected an exact match for the retained record");
     };
     assert_eq!(profile.model_id(), "studio");
     assert_eq!(profile.service_uuid(), SERVICE);
 
     let registry = Registry::new(&[EXAMPLE, RIVAL_STUDIO].map(selection_only));
     assert!(matches!(
-        registry.select_cached(&device),
+        registry.select_retained(&device),
         Selection::Ambiguous
     ));
 
     let registry = Registry::new(&[selection_only(GENERIC)]);
     assert!(matches!(
-        registry.select_cached(&device),
+        registry.select_retained(&device),
         Selection::NoMatch
     ));
 }
@@ -189,7 +214,7 @@ fn diagnostics_identify_invalid_registrations_without_excluding_valid_siblings()
     let registry = Registry::new(&[
         selection_only("format = ]"),
         selection_only("format = '2.0'\nnew_field = true"),
-        selection_only("format = '0.1'\nid = 'example-audio'\nversion = '1.0.0'\nmodel = []"),
+        selection_only("format = '0.2'\nid = 'example-audio'\nversion = '1.0.0'\nmodel = []"),
         selection_only(EXAMPLE),
     ]);
     let messages = registry.diagnostics();
@@ -206,7 +231,7 @@ fn diagnostics_identify_invalid_registrations_without_excluding_valid_siblings()
 #[test]
 fn malformed_manifests_fail_validation() {
     let cases = [
-        EXAMPLE.replace(r#"format = "0.1""#, "format = 0.1"),
+        EXAMPLE.replace(r#"format = "0.2""#, "format = 0.2"),
         EXAMPLE.replace("format =", "unknown = true\nformat ="),
         EXAMPLE.replace("source = \"usb\"", "source = \"other\""),
         EXAMPLE.replace(", product = 0x0001", ""),
@@ -220,6 +245,8 @@ fn malformed_manifests_fail_validation() {
         EXAMPLE.replace("[[model]]", "[[model]]\nunknown = 1"),
         EXAMPLE.replace("3dc1457e", "3DC1457E"),
         EXAMPLE.replace(&SERVICE.to_string(), "00001101-0000-1000-8000-00805f9b34fb"),
+        BASE_UUID_WITH_VENDOR_ONLY.into(),
+        EXAMPLE.replace("vendor = 0x1234, product", "product"),
         EXAMPLE.replace("vendor = 0x1234", "vendor = 4660.0"),
         EXAMPLE.replace("product = 0x0001", "product = 65536"),
         EXAMPLE.replace("product = 0x0001", "product = 0x0001, unknown = true"),
@@ -227,11 +254,18 @@ fn malformed_manifests_fail_validation() {
             "pnp = { source = \"usb\", vendor = 0x1234, product = 0x0001 }",
             "",
         ),
-        "format = \"0.1\"\nid = \"example-audio\"\nversion = \"1.2.0\"\nmodel = []".into(),
+        "format = \"0.2\"\nid = \"example-audio\"\nversion = \"1.2.0\"\nmodel = []".into(),
     ];
     for text in cases {
         assert!(Manifest::parse(&text).is_err(), "{text}");
     }
+}
+
+#[test]
+fn a_base_uuid_profile_is_valid_with_a_pnp_product() {
+    let text = BASE_UUID_WITH_VENDOR_ONLY.replace("0x1234 }", "0x1234, product = 1 }");
+    assert!(Manifest::parse(&text).is_ok());
+    assert!(Manifest::parse(EXAMPLE).is_ok());
 }
 
 #[test]

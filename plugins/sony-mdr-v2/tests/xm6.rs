@@ -1,6 +1,6 @@
 use bluebabel_device_contract::{
     Availability, CloseReason, Component, Effect, Engine, Input, Noise, NoiseTag, Section,
-    WriteOutcome,
+    WriteLevel, WriteOutcome,
 };
 use bluebabel_sony_mdr_v2::{SonyMdrV2, create_engine};
 
@@ -60,7 +60,7 @@ fn recorded_reads_restore_the_last_reported_state() {
             .count(),
         1
     );
-    assert!(!effects.iter().any(|e| matches!(e, Effect::End)));
+    assert!(!effects.iter().any(|e| matches!(e, Effect::End(_))));
 
     let identity = effects
         .iter()
@@ -99,7 +99,7 @@ fn recorded_reads_restore_the_last_reported_state() {
         ("ambient", NoiseTag::Ambient),
     ] {
         let option = noise.options.iter().find(|option| option.id == id).unwrap();
-        assert!(option.selectable);
+        assert_eq!(option.write, WriteLevel::Verified);
         assert!(!option.label.is_empty());
         assert_eq!(option.tag, Some(tag));
     }

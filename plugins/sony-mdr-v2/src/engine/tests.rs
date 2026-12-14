@@ -1,4 +1,5 @@
 use super::*;
+use bluebabel_device_contract::WriteLevel;
 
 #[test]
 fn lost_ack_reuses_the_sequence_and_ends_at_the_attempt_limit() {
@@ -14,7 +15,10 @@ fn lost_ack_reuses_the_sequence_and_ends_at_the_attempt_limit() {
             [send.clone(), arm(ACK_TIMER, ACK_MS)]
         );
     }
-    assert_eq!(engine.step(Input::TimerFired(ACK_TIMER)), [Effect::End]);
+    assert_eq!(
+        engine.step(Input::TimerFired(ACK_TIMER)),
+        [Effect::End(EndReason::Unresponsive)]
+    );
     assert!(engine.step(Input::TimerFired(ACK_TIMER)).is_empty());
 }
 
@@ -29,7 +33,10 @@ fn unsupported_dialect_terminates_before_the_next_frame_in_the_stream() {
     .concat();
     assert_eq!(
         engine.step(Input::Received(&stream)),
-        [Effect::Send(tandem::encode(ACK, 0, &[])), Effect::End,]
+        [
+            Effect::Send(tandem::encode(ACK, 0, &[])),
+            Effect::End(EndReason::Unsupported),
+        ]
     );
 }
 
@@ -92,7 +99,10 @@ fn an_unacknowledged_expired_set_does_not_retransmit_or_reuse_its_sequence() {
     assert!(expired.contains(&arm(ACK_DRAIN, REPLY_MS)));
     assert!(expired.iter().all(|e| !matches!(e, Effect::Send(_))));
     assert!(engine.step(Input::TimerFired(ACK_TIMER)).is_empty());
-    assert_eq!(engine.step(Input::TimerFired(ACK_DRAIN)), [Effect::End]);
+    assert_eq!(
+        engine.step(Input::TimerFired(ACK_DRAIN)),
+        [Effect::End(EndReason::Unresponsive)]
+    );
 }
 
 #[test]
@@ -125,7 +135,7 @@ fn a_delayed_optional_read_keeps_the_session_and_observations_live() {
     engine.features.battery = Layout::Known(0);
     let notification = engine.step(Input::Received(&tandem::encode(DATA, 1, AMBIENT_PUSH)));
     assert!(notification.iter().any(|e| matches!(e, Effect::Publish(Section::Noise(n))
-        if n.current.as_deref() == Some("ambient") && n.options.len() == 3 && n.options.iter().all(|o| !o.selectable))));
+        if n.current.as_deref() == Some("ambient") && n.options.len() == 3 && n.options.iter().all(|o| o.write == WriteLevel::None))));
     assert_eq!(
         engine.step(request()),
         [Effect::Finish {
@@ -143,7 +153,7 @@ fn a_delayed_optional_read_keeps_the_session_and_observations_live() {
     );
     let delayed = engine.step(Input::Received(&tandem::encode(DATA, 1, OFF)));
     assert!(delayed.iter().any(|e| matches!(e, Effect::Publish(Section::Noise(n))
-        if n.current.as_deref() == Some("off") && n.options.len() == 3 && n.options.iter().all(|o| o.selectable))));
+        if n.current.as_deref() == Some("off") && n.options.len() == 3 && n.options.iter().all(|o| o.write == WriteLevel::Verified))));
     assert!(matches!(
         engine.step(request()).first(),
         Some(Effect::Send(_))
@@ -199,5 +209,8 @@ fn another_expiry_does_not_postpone_recovery_from_an_orphaned_read() {
     });
     assert!(waiting.is_empty());
     assert!(engine.step(Input::Expired(24)).is_empty());
-    assert_eq!(engine.step(Input::TimerFired(READ_DRAIN)), [Effect::End]);
+    assert_eq!(
+        engine.step(Input::TimerFired(READ_DRAIN)),
+        [Effect::End(EndReason::Unresponsive)]
+    );
 }
