@@ -2,9 +2,7 @@ use std::collections::HashMap;
 use std::process::Command;
 
 use bluebabel_device_contract::{Availability, CloseReason, WriteOutcome};
-use bluebabel_macos_rfcomm::{
-    BluetoothAuthorization, PairedDevice, bluetooth_authorization, paired_devices,
-};
+use bluebabel_macos_rfcomm::PairedDevice;
 use bluebabel_ui::{
     ActiveTheme, Button, ButtonVariant, ControlSize, IndicatorSize, LoadingIndicator, Radius,
     Snackbar, Space, Surface, Text, TextWeight, Tooltip,
@@ -12,42 +10,45 @@ use bluebabel_ui::{
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 
+use crate::devices::Devices;
 use crate::icons::{Icon, status_mark};
-use crate::live::{ConnectionOutcome, Phase};
+use crate::live::{ConnectionOutcome, Live, Phase};
 use crate::session::{RequestError, RequestOutcome, is_eligible};
 use crate::{DeviceSnapshot, DeviceView};
 
 impl DeviceView {
+    /// The app's devices. Only a view that was given them renders the live workspace.
+    fn devices<'a>(&self, cx: &'a App) -> &'a Devices {
+        self.devices
+            .as_ref()
+            .expect("the live workspace has devices")
+            .read(cx)
+    }
+
+    fn update_devices<R>(
+        &self,
+        cx: &mut Context<Self>,
+        update: impl FnOnce(&mut Devices, &mut Context<Devices>) -> R,
+    ) -> Option<R> {
+        self.devices
+            .as_ref()
+            .map(|devices| devices.update(cx, update))
+    }
+
     pub(super) fn load_paired_devices(&mut self, cx: &mut Context<Self>) {
-        self.authorization = bluetooth_authorization();
-        if is_authorization_blocked(self.authorization) {
-            self.paired = None;
-            self.schedule_live(cx);
+        self.update_devices(cx, |devices, cx| devices.load_paired(cx));
+    }
+
+    /// Keeps the selection on a listed device. With nothing selected it takes the device
+    /// of the session, and otherwise the first one listed.
+    pub(super) fn sync_selection(&mut self, cx: &App) {
+        let Some(devices) = &self.devices else {
             return;
+        };
+        let devices = devices.read(cx);
+        if let Some(Ok(paired)) = devices.paired() {
+            ensure_selection(&mut self.selected_address, paired, devices.live());
         }
-        let devices = paired_devices()
-            .map(|mut devices| {
-                devices.sort_by_cached_key(|device| {
-                    (device.name.trim().to_lowercase(), device.address.clone())
-                });
-                devices
-            })
-            .map_err(|error| error.to_string());
-        self.authorization = bluetooth_authorization();
-        if is_authorization_blocked(self.authorization) {
-            self.paired = None;
-            self.schedule_live(cx);
-            return;
-        }
-        if let Ok(devices) = &devices {
-            if let Some(live) = &self.live {
-                ensure_selection(&mut self.selected_address, devices, live);
-            } else {
-                preserve_selection(&mut self.selected_address, devices);
-            }
-        }
-        self.paired = Some(devices);
-        self.schedule_live(cx);
     }
 
     pub(super) fn render_live_workspace(
@@ -55,7 +56,8 @@ impl DeviceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
-        if self.paired.is_none() || is_authorization_blocked(self.authorization) {
+        let devices = self.devices(cx);
+        if devices.paired().is_none() || devices.is_authorization_blocked() {
             return self.render_onboarding(cx);
         }
 
@@ -100,7 +102,7 @@ impl DeviceView {
     fn render_onboarding(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let palette = theme.palette();
-        let denied = is_authorization_blocked(self.authorization);
+        let denied = self.devices(cx).is_authorization_blocked();
 
         let (title, body, primary): (&str, &str, AnyElement) = if denied {
             (
@@ -183,7 +185,6 @@ impl DeviceView {
     fn render_sidebar(&self, window: &mut Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let palette = theme.palette();
-        let live = self.live.as_ref().expect("live state for sidebar");
 
         let refresh = Tooltip::new(
             "refresh-tooltip",
@@ -196,7 +197,8 @@ impl DeviceView {
                 .on_click(cx.listener(|view, _, _, cx| view.load_paired_devices(cx))),
         );
 
-        let content: AnyElement = match &self.paired {
+        let paired = self.devices(cx).paired().cloned();
+        let content: AnyElement = match &paired {
             Some(Err(error)) => div()
                 .px(theme.space(Space::Small))
                 .child(
@@ -224,7 +226,7 @@ impl DeviceView {
                         ),
                 )
                 .into_any_element(),
-            Some(Ok(devices)) => self.render_device_groups(devices, live, window, cx),
+            Some(Ok(devices)) => self.render_device_groups(devices, window, cx),
             None => div().into_any_element(),
         };
 
@@ -264,14 +266,17 @@ impl DeviceView {
     fn render_device_groups(
         &self,
         devices: &[PairedDevice],
-        live: &crate::live::Live,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = *cx.theme();
         let palette = theme.palette();
         let labels = paired_label_map(devices);
-        let (audio, other) = partition_devices(devices, live, self.selected_address.as_deref());
+        let (audio, other) = partition_devices(
+            devices,
+            self.devices(cx).live(),
+            self.selected_address.as_deref(),
+        );
         let no_audio = audio.is_empty();
         let other_expanded = self.show_other_devices || no_audio;
 
@@ -295,7 +300,6 @@ impl DeviceView {
                 device,
                 &labels[&device.address],
                 false,
-                live,
                 window,
                 cx,
             ));
@@ -364,7 +368,6 @@ impl DeviceView {
                         device,
                         &labels[&device.address],
                         true,
-                        live,
                         window,
                         cx,
                     ));
@@ -380,13 +383,13 @@ impl DeviceView {
         device: &PairedDevice,
         label: &str,
         muted_row: bool,
-        live: &crate::live::Live,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> AnyElement {
         let theme = *cx.theme();
         let palette = theme.palette();
         let selected = self.selected_address.as_deref() == Some(device.address.as_str());
+        let live = self.devices(cx).live();
         let phase = live.phase_for(&device.address);
         let stale = live.snapshot_is_stale_for(&device.address);
         let address = device.address.clone();
@@ -511,15 +514,15 @@ impl DeviceView {
     fn render_detail_pane(&self, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let palette = theme.palette();
-        let live = self.live.as_ref().expect("live state for detail");
+        let devices = self.devices(cx);
+        let live = devices.live();
 
-        let selected = self
-            .paired
-            .as_ref()
-            .and_then(|res| res.as_ref().ok())
-            .and_then(|devices| selected_device(devices, self.selected_address.as_deref()));
+        let selected = devices
+            .paired()
+            .and_then(|paired| paired.as_ref().ok())
+            .and_then(|paired| selected_device(paired, self.selected_address.as_deref()));
 
-        let Some(device) = selected else {
+        let Some(device) = selected.cloned() else {
             return Surface::new()
                 .radius(Radius::ExtraLarge)
                 .flex()
@@ -548,8 +551,19 @@ impl DeviceView {
             .active_address()
             .is_some_and(|active| active != address && live.phase() != Phase::Idle);
 
-        let header =
-            self.render_device_header(device, snapshot.as_ref(), phase, other_connected, cx);
+        let error = live
+            .connection_outcome_for(address)
+            .filter(|outcome| is_error_outcome(outcome))
+            .map(ToString::to_string);
+
+        let header = self.render_device_header(
+            &device,
+            snapshot.as_ref(),
+            phase,
+            other_connected,
+            error,
+            cx,
+        );
 
         let mut column = div()
             .flex()
@@ -606,12 +620,11 @@ impl DeviceView {
         snapshot: Option<&DeviceSnapshot>,
         phase: Phase,
         other_connected: bool,
+        error: Option<String>,
         cx: &mut Context<Self>,
     ) -> Surface {
         let theme = *cx.theme();
         let palette = theme.palette();
-        let live = self.live.as_ref().expect("live state");
-        let address = device.address.clone();
 
         let fallback_name = if device.name.is_empty() {
             device.address.as_str()
@@ -652,10 +665,6 @@ impl DeviceView {
                 .into_any_element(),
         };
 
-        let error_outcome = live
-            .connection_outcome_for(&address)
-            .filter(|outcome| is_error_outcome(outcome));
-
         let action: AnyElement = match phase {
             Phase::Ready => Button::new("end-bluetooth-connection")
                 .label("Disconnect")
@@ -663,10 +672,7 @@ impl DeviceView {
                 .variant(ButtonVariant::Tonal)
                 .size(ControlSize::Compact)
                 .on_click(cx.listener(|view, _, _, cx| {
-                    if let Some(live) = &mut view.live {
-                        live.disconnect();
-                    }
-                    view.schedule_live(cx);
+                    view.update_devices(cx, |devices, cx| devices.disconnect(cx));
                 }))
                 .into_any_element(),
             Phase::Discovering | Phase::Opening | Phase::Initializing => {
@@ -676,17 +682,14 @@ impl DeviceView {
                     .variant(ButtonVariant::Tonal)
                     .size(ControlSize::Compact)
                     .on_click(cx.listener(|view, _, _, cx| {
-                        if let Some(live) = &mut view.live {
-                            live.disconnect();
-                        }
-                        view.schedule_live(cx);
+                        view.update_devices(cx, |devices, cx| devices.disconnect(cx));
                     }))
                     .into_any_element()
             }
             Phase::Idle => {
                 let button_label = if other_connected {
                     "Switch & Connect"
-                } else if error_outcome.is_some() {
+                } else if error.is_some() {
                     "Retry"
                 } else {
                     "Connect"
@@ -698,10 +701,9 @@ impl DeviceView {
                     .variant(ButtonVariant::Filled)
                     .size(ControlSize::Compact)
                     .on_click(cx.listener(move |view, _, _, cx| {
-                        if let Some(live) = &mut view.live {
-                            live.connect(&target_device);
-                            view.schedule_live(cx);
-                        }
+                        view.update_devices(cx, |devices, cx| {
+                            devices.connect(&target_device, cx);
+                        });
                     }))
                     .into_any_element()
             }
@@ -719,7 +721,7 @@ impl DeviceView {
             status_row.into_any_element()
         };
 
-        let error_callout = error_outcome.map(|outcome| {
+        let error_callout = error.map(|message| {
             Surface::raised()
                 .flex()
                 .items_center()
@@ -727,7 +729,7 @@ impl DeviceView {
                 .child(Icon::Alert.render(16., palette.error))
                 .child(
                     div().flex_1().min_w_0().child(
-                        Text::body(outcome.to_string())
+                        Text::body(message)
                             .id("connection-outcome")
                             .color(palette.error)
                             .wrap(),
@@ -772,7 +774,8 @@ impl DeviceView {
         let available = device.noise.availability == Availability::Available
             && !device.noise.options.is_empty();
 
-        let (Some(live), Some(address)) = (self.live.as_ref(), address) else {
+        let live = self.devices.as_ref().map(|devices| devices.read(cx).live());
+        let (Some(live), Some(address)) = (live, address) else {
             let mark = available.then(|| {
                 status_mark(
                     "noise-status",
@@ -911,21 +914,10 @@ impl DeviceView {
         window: &mut Window,
         cx: &mut Context<Self>,
     ) {
-        let Some(live) = &mut self.live else {
-            return;
-        };
-        if let Err(error) = live.set_mode(id) {
+        if let Some(Err(error)) = self.update_devices(cx, |devices, cx| devices.set_mode(id, cx)) {
             Snackbar::new(mode_error_label(error)).show(window, cx);
         }
-        self.schedule_live(cx);
     }
-}
-
-fn is_authorization_blocked(authorization: BluetoothAuthorization) -> bool {
-    matches!(
-        authorization,
-        BluetoothAuthorization::Denied | BluetoothAuthorization::Restricted
-    )
 }
 
 fn keyed_focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
@@ -963,7 +955,7 @@ fn is_error_outcome(outcome: &ConnectionOutcome) -> bool {
 
 fn partition_devices<'a>(
     devices: &'a [PairedDevice],
-    live: &crate::live::Live,
+    live: &Live,
     selected: Option<&str>,
 ) -> (Vec<&'a PairedDevice>, Vec<&'a PairedDevice>) {
     let mut audio = Vec::new();
@@ -1001,17 +993,16 @@ fn preserve_selection(selection: &mut Option<String>, devices: &[PairedDevice]) 
     }
 }
 
-fn ensure_selection(
-    selection: &mut Option<String>,
-    devices: &[PairedDevice],
-    live: &crate::live::Live,
-) {
+fn ensure_selection(selection: &mut Option<String>, devices: &[PairedDevice], live: &Live) {
     preserve_selection(selection, devices);
     if selection.is_none() {
         let (audio, other) = partition_devices(devices, live, None);
-        *selection = audio
-            .first()
-            .or_else(|| other.first())
+        let of_session = live
+            .active_address()
+            .and_then(|address| selected_device(devices, Some(address)));
+        *selection = of_session
+            .or_else(|| audio.first().copied())
+            .or_else(|| other.first().copied())
             .map(|device| device.address.clone());
     }
 }

@@ -1,3 +1,5 @@
+#[cfg(target_os = "macos")]
+mod devices;
 mod icons;
 #[cfg(target_os = "macos")]
 mod live;
@@ -12,8 +14,6 @@ use std::error::Error;
 use std::ffi::OsString;
 use std::io::{self, Write};
 use std::path::PathBuf;
-#[cfg(target_os = "macos")]
-use std::time::Duration;
 
 use bluebabel_device_contract::{Availability, Component, PlacementState, Restriction};
 use bluebabel_ui::{
@@ -40,27 +40,19 @@ gpui_kit::actions!(
 struct DeviceView {
     recording: Option<DeviceSnapshot>,
     focus: FocusHandle,
+    /// The app's devices. A window that previews a recording has none.
     #[cfg(target_os = "macos")]
-    live: Option<live::Live>,
-    #[cfg(target_os = "macos")]
-    authorization: bluebabel_macos_rfcomm::BluetoothAuthorization,
-    #[cfg(target_os = "macos")]
-    paired: Option<Result<Vec<bluebabel_macos_rfcomm::PairedDevice>, String>>,
+    devices: Option<Entity<devices::Devices>>,
     #[cfg(target_os = "macos")]
     selected_address: Option<String>,
     #[cfg(target_os = "macos")]
     show_other_devices: bool,
-    #[cfg(target_os = "macos")]
-    wait_task: Option<Task<()>>,
-    #[cfg(target_os = "macos")]
-    confirm_fade_task: Option<Task<()>>,
 }
 
 impl DeviceView {
     fn new(
         recording: Option<DeviceSnapshot>,
-        #[cfg(target_os = "macos")] live: Option<live::Live>,
-        #[cfg(target_os = "macos")] authorization: bluebabel_macos_rfcomm::BluetoothAuthorization,
+        #[cfg(target_os = "macos")] devices: Option<Entity<devices::Devices>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -72,100 +64,28 @@ impl DeviceView {
             .detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        DeviceView {
+        #[cfg(target_os = "macos")]
+        if let Some(devices) = &devices {
+            cx.observe(devices, |view, _, cx| {
+                view.sync_selection(cx);
+                cx.notify();
+            })
+            .detach();
+        }
+        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+        let mut view = DeviceView {
             recording,
             focus,
             #[cfg(target_os = "macos")]
-            live,
-            #[cfg(target_os = "macos")]
-            authorization,
-            #[cfg(target_os = "macos")]
-            paired: None,
+            devices,
             #[cfg(target_os = "macos")]
             selected_address: None,
             #[cfg(target_os = "macos")]
             show_other_devices: false,
-            #[cfg(target_os = "macos")]
-            wait_task: None,
-            #[cfg(target_os = "macos")]
-            confirm_fade_task: None,
-        }
-    }
-
-    #[cfg(target_os = "macos")]
-    fn schedule_live(&mut self, cx: &mut Context<Self>) {
-        self.sync_confirm_fade(cx);
-        self.wait_task = self
-            .live
-            .as_mut()
-            .and_then(live::Live::next_wait)
-            .map(|wait| {
-                cx.spawn(async move |view, cx| {
-                    let activity = async {
-                        let _ = wait.activity.recv().await;
-                        live::Trigger::Activity
-                    };
-                    let trigger = if let Some(deadline) = wait.deadline {
-                        let delay = deadline.saturating_duration_since(std::time::Instant::now());
-                        if delay.is_zero() {
-                            live::Trigger::Timer
-                        } else {
-                            let timer = cx.background_executor().timer(delay);
-                            futures_lite::future::or(
-                                async {
-                                    timer.await;
-                                    live::Trigger::Timer
-                                },
-                                activity,
-                            )
-                            .await
-                        }
-                    } else {
-                        activity.await
-                    };
-                    let _ = view.update(cx, |view, cx| {
-                        if view
-                            .live
-                            .as_mut()
-                            .is_some_and(|live| live.drive(wait.ticket, trigger))
-                        {
-                            view.schedule_live(cx);
-                        }
-                    });
-                })
-            });
-        cx.notify();
-    }
-
-    #[cfg(target_os = "macos")]
-    fn sync_confirm_fade(&mut self, cx: &mut Context<Self>) {
-        use bluebabel_device_contract::WriteOutcome;
-        use session::RequestOutcome;
-
-        let confirmed = self.live.as_ref().is_some_and(|live| {
-            live.mode_outcome() == Some(RequestOutcome::Engine(WriteOutcome::Confirmed))
-        });
-        if confirmed {
-            if self.confirm_fade_task.is_none() {
-                self.confirm_fade_task = Some(cx.spawn(async move |view, cx| {
-                    cx.background_executor()
-                        .timer(Duration::from_millis(1_600))
-                        .await;
-                    let _ = view.update(cx, |view, cx| {
-                        view.confirm_fade_task = None;
-                        if let Some(live) = &mut view.live
-                            && live.mode_outcome()
-                                == Some(RequestOutcome::Engine(WriteOutcome::Confirmed))
-                        {
-                            live.clear_mode_outcome();
-                            cx.notify();
-                        }
-                    });
-                }));
-            }
-        } else {
-            self.confirm_fade_task = None;
-        }
+        };
+        #[cfg(target_os = "macos")]
+        view.sync_selection(cx);
+        view
     }
 
     fn render_preview_header(
@@ -469,7 +389,7 @@ impl Render for DeviceView {
         let palette = theme.palette();
 
         #[cfg(target_os = "macos")]
-        let body = if self.live.is_some() {
+        let body = if self.devices.is_some() {
             self.render_live_workspace(window, cx)
         } else {
             self.render_preview_body(cx)
@@ -488,19 +408,11 @@ impl Render for DeviceView {
         let root = root
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_action(cx.listener(|view, _: &RefreshDevices, _, cx| {
-                if view.live.is_some() {
-                    view.load_paired_devices(cx);
-                }
+                view.load_paired_devices(cx);
             }))
             .on_action(cx.listener(|view, _: &CancelConnect, _, cx| {
-                if let Some(live) = &mut view.live
-                    && matches!(
-                        live.phase(),
-                        live::Phase::Discovering | live::Phase::Opening | live::Phase::Initializing
-                    )
-                {
-                    live.disconnect();
-                    view.schedule_live(cx);
+                if let Some(devices) = &view.devices {
+                    devices.update(cx, |devices, cx| devices.cancel_connecting(cx));
                 }
             }));
 
@@ -634,37 +546,32 @@ pub fn run(
                 titlebar,
                 ..Default::default()
             };
+            #[cfg(target_os = "macos")]
+            let devices = bundled.then(|| {
+                let authorization = bluebabel_macos_rfcomm::bluetooth_authorization();
+                let mut live = live::Live::new(registry);
+                if let Some(directory) = trace_directory {
+                    live.record_traces(directory);
+                }
+                cx.new(|cx| {
+                    let mut devices = devices::Devices::new(live, authorization);
+                    // Listing prompts for Bluetooth access, so it waits for the user to
+                    // ask unless access is already granted.
+                    if authorization == bluebabel_macos_rfcomm::BluetoothAuthorization::Allowed {
+                        devices.load_paired(cx);
+                    }
+                    devices
+                })
+            });
             gpui_kit::open_window(options, cx, |window, cx| {
                 cx.new(|cx| {
-                    #[cfg(target_os = "macos")]
-                    let authorization = if bundled {
-                        bluebabel_macos_rfcomm::bluetooth_authorization()
-                    } else {
-                        bluebabel_macos_rfcomm::BluetoothAuthorization::NotDetermined
-                    };
-                    #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
-                    let mut view = DeviceView::new(
+                    DeviceView::new(
                         recording,
                         #[cfg(target_os = "macos")]
-                        bundled.then(|| {
-                            let mut live = live::Live::new(registry);
-                            if let Some(directory) = trace_directory {
-                                live.record_traces(directory);
-                            }
-                            live
-                        }),
-                        #[cfg(target_os = "macos")]
-                        authorization,
+                        devices,
                         window,
                         cx,
-                    );
-                    #[cfg(target_os = "macos")]
-                    if bundled
-                        && authorization == bluebabel_macos_rfcomm::BluetoothAuthorization::Allowed
-                    {
-                        view.load_paired_devices(cx);
-                    }
-                    view
+                    )
                 })
             })
             .expect("failed to open the BlueBabel window");
