@@ -85,15 +85,15 @@ fn modes(current: &str) -> Effect {
     Effect::Publish(Section::Noise(Noise {
         availability: Availability::Available,
         options: [
-            ("street", true, NoiseTag::Ambient),
-            ("office", true, NoiseTag::Ambient),
-            ("locked", false, NoiseTag::Off),
+            ("street", WriteLevel::Verified, NoiseTag::Ambient),
+            ("office", WriteLevel::Verified, NoiseTag::Ambient),
+            ("locked", WriteLevel::None, NoiseTag::Off),
         ]
         .into_iter()
-        .map(|(id, selectable, tag)| NoiseOption {
+        .map(|(id, write, tag)| NoiseOption {
             id: id.into(),
             label: id.into(),
-            selectable,
+            write,
             tag: Some(tag),
         })
         .collect(),
@@ -200,7 +200,7 @@ fn mode_gate_checks_readiness_then_availability_then_busy() {
 
 #[test]
 fn replaced_or_cancelled_timer_tickets_are_inert_and_live_tickets_fire_once() {
-    let (mut session, clock, script) = open(vec![arm("reply", 6)]);
+    let (mut session, clock, script) = open(vec![Effect::Ready, arm("reply", 6)]);
     let generation = session.generation();
     let original = session.next_wakeup().unwrap();
     clock.advance(1);
@@ -235,6 +235,87 @@ fn replaced_or_cancelled_timer_tickets_are_inert_and_live_tickets_fire_once() {
 }
 
 #[test]
+fn the_ready_deadline_closes_a_generation_that_stays_in_its_handshake() {
+    let (mut session, clock, script) = open(vec![arm("handshake", 60_000)]);
+    let deadline = session.next_wakeup().unwrap();
+    assert_eq!(
+        deadline.at,
+        clock.now() + Duration::from_millis(u64::from(READY_TIMEOUT_MS))
+    );
+
+    clock.advance(u64::from(READY_TIMEOUT_MS) - 1);
+    session.dispatch_wakeup(deadline);
+    assert_eq!(session.close_reason(), None);
+
+    clock.advance(1);
+    session.dispatch_wakeup(deadline);
+    assert_eq!(session.close_reason(), Some(CloseReason::ReadyTimeout));
+    assert_eq!(session.end_reason(), None);
+    assert!(session.next_wakeup().is_none());
+    script.expect_inputs(&[Event::Closed(CloseReason::ReadyTimeout)]);
+}
+
+#[test]
+fn ready_disarms_the_ready_deadline() {
+    let (mut session, clock, script) = open(vec![]);
+    let generation = session.generation();
+    let deadline = session.next_wakeup().unwrap();
+
+    script.respond_with(vec![Effect::Ready]);
+    session.receive(generation, b"hello");
+    assert!(session.next_wakeup().is_none());
+
+    clock.advance(u64::from(READY_TIMEOUT_MS));
+    session.dispatch_wakeup(deadline);
+    assert!(session.is_ready());
+    assert_eq!(session.close_reason(), None);
+    script.expect_inputs(&[Event::Received(b"hello".to_vec())]);
+}
+
+#[test]
+fn an_experimental_option_is_eligible_only_with_the_opt_in() {
+    let options = [
+        ("quiet", WriteLevel::Verified),
+        ("outside", WriteLevel::Experimental),
+        ("locked", WriteLevel::None),
+    ]
+    .into_iter()
+    .map(|(id, write)| NoiseOption {
+        id: id.into(),
+        label: id.into(),
+        write,
+        tag: None,
+    })
+    .collect();
+    let (mut session, _, script) = open(vec![
+        Effect::Ready,
+        Effect::Publish(Section::Noise(Noise {
+            availability: Availability::Available,
+            options,
+            current: Some("locked".into()),
+        })),
+    ]);
+
+    for option in ["outside", "locked"] {
+        assert_eq!(
+            session.set_mode(option, timeout()).err(),
+            Some(RequestError::Unavailable)
+        );
+    }
+    script.expect_inputs(&[]);
+
+    session.set_experimental_writes(true);
+    assert_eq!(
+        session.set_mode("locked", timeout()).err(),
+        Some(RequestError::Unavailable)
+    );
+    let request = session.set_mode("outside", timeout()).unwrap();
+    assert_eq!(session.pending_request(), Some((request.id, "outside")));
+    assert_eq!(session.snapshot().noise.current.as_deref(), Some("locked"));
+    script.expect_inputs(&[Event::SetMode(request.id, "outside".into(), 10)]);
+}
+
+#[test]
 fn finish_dispatched_before_the_deadline_callback_settles_the_request() {
     let (mut session, clock, script) = open(vec![Effect::Ready, modes("street")]);
     let generation = session.generation();
@@ -247,7 +328,7 @@ fn finish_dispatched_before_the_deadline_callback_settles_the_request() {
         modes("office"),
         finish(request.id, WriteOutcome::Confirmed),
         finish(request.id, WriteOutcome::Different),
-        Effect::End,
+        Effect::End(EndReason::Unresponsive),
     ]);
     session.receive(generation, b"report");
     session.dispatch_wakeup(deadline);
@@ -357,10 +438,11 @@ fn end_interrupts_and_late_callbacks_cannot_affect_a_fresh_generation() {
     };
     old_script.respond_with(vec![
         Effect::Publish(Section::Identity(identity.clone())),
-        Effect::End,
+        Effect::End(EndReason::Unresponsive),
     ]);
     closed.receive(old_generation, b"end");
     assert_eq!(closed.close_reason(), Some(CloseReason::EngineEnd));
+    assert_eq!(closed.end_reason(), Some(EndReason::Unresponsive));
     assert!(!closed.is_ready());
     assert_eq!(closed.snapshot().identity, identity);
     assert!(closed.pending_request().is_none());

@@ -1,4 +1,4 @@
-//! Native interface for version 0.1 of the BlueBabel device plugin contract.
+//! Native interface for version 0.2 of the BlueBabel device plugin contract.
 
 /// A session owns one engine from a successful open through the final close.
 pub trait Engine: Send {
@@ -26,7 +26,18 @@ pub enum CloseReason {
     Disconnected,
     IoError,
     EngineEnd,
+    /// The host's ready deadline elapsed before the engine reported `Ready`.
+    ReadyTimeout,
     HostStop,
+}
+
+/// Why an engine ended its generation. The host reports it with the close.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum EndReason {
+    /// The device never answered or stopped answering. A later attempt can succeed.
+    Unresponsive,
+    /// The device's answers show that this engine cannot operate it.
+    Unsupported,
 }
 
 /// Hosts apply the effects of a step in list order before delivering the next input.
@@ -44,7 +55,8 @@ pub enum Effect {
         request: RequestId,
         outcome: WriteOutcome,
     },
-    End,
+    /// Must be the final effect of a step.
+    End(EndReason),
 }
 
 /// Engine-issued outcomes. The host settles outstanding requests on expiry or close.
@@ -109,8 +121,20 @@ pub struct Noise {
 pub struct NoiseOption {
     pub id: String,
     pub label: String,
-    pub selectable: bool,
+    pub write: WriteLevel,
     pub tag: Option<NoiseTag>,
+}
+
+/// How far the plugin vouches for changing to an option on the selected model.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum WriteLevel {
+    /// The engine does not write this option.
+    None,
+    /// The engine can build the command and recognize the answer, but the plugin
+    /// has no evidence of the write for this model.
+    Experimental,
+    /// The plugin's evidence for this model shows the write taking effect.
+    Verified,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

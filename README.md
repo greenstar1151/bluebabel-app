@@ -2,7 +2,7 @@
 
 BlueBabel is a desktop app in development for managing Bluetooth headphones and earbuds from different brands on macOS, Windows, and Linux. The goal is to give you one place to see which headset is connected, check its battery levels, and choose a noise mode it supports.
 
-Support for a device family comes from a plugin. A plugin’s manifest describes how to recognize compatible devices, and its engine interprets device messages and translates a choice such as noise cancellation into the command that device understands. The [device plugin specification](spec/0.1/README.md) defines this contract, the [`bluebabel-device-contract`](crates/device-contract/src/lib.rs) crate is its Rust binding, and each directory under [`plugins/`](plugins/README.md) holds one plugin. To propose a contract change or contribute device evidence, see [Contributing](CONTRIBUTING.md).
+Support for a device family comes from a plugin. A plugin’s manifest describes how to recognize compatible devices, and its engine interprets device messages and translates a choice such as noise cancellation into the command that device understands. The [device plugin specification](spec/0.2/README.md) defines this contract, the [`bluebabel-device-contract`](crates/device-contract/src/lib.rs) crate is its Rust binding, and each directory under [`plugins/`](plugins/README.md) holds one plugin. To propose a contract change or contribute device evidence, see [Contributing](CONTRIBUTING.md).
 
 ## Run the desktop preview
 

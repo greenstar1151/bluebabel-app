@@ -4,7 +4,7 @@ use std::io;
 use std::num::NonZeroU32;
 use std::time::{Duration, Instant};
 
-use bluebabel_device_contract::CloseReason;
+use bluebabel_device_contract::{CloseReason, EndReason};
 use bluebabel_macos_rfcomm::{
     Channel, ChannelEvent, Discovery, DiscoverySource, PairedDevice, ServiceDiscovery,
 };
@@ -28,6 +28,8 @@ pub enum Phase {
 #[derive(Debug, PartialEq, Eq)]
 pub enum ConnectionOutcome {
     Closed(CloseReason),
+    /// The engine ended the session and gave this reason.
+    Ended(EndReason),
     Failed(String),
     TimedOut,
 }
@@ -40,6 +42,9 @@ impl fmt::Display for ConnectionOutcome {
             }
             Self::Closed(CloseReason::EngineEnd) => f.write_str("Connection ended"),
             Self::Closed(CloseReason::IoError) => f.write_str("Connection lost"),
+            Self::Closed(CloseReason::ReadyTimeout) => f.write_str("Connection timed out"),
+            Self::Ended(EndReason::Unresponsive) => f.write_str("This device didn’t respond"),
+            Self::Ended(EndReason::Unsupported) => f.write_str("This device isn’t supported yet"),
             Self::Failed(message) => f.write_str(message),
             Self::TimedOut => f.write_str("Connection timed out"),
         }
@@ -421,7 +426,10 @@ impl Live {
     fn flush(&mut self) {
         if let State::Connected { session, channel } = &mut self.state {
             if let Some(reason) = session.close_reason() {
-                self.terminate(ConnectionOutcome::Closed(reason));
+                let outcome = session
+                    .end_reason()
+                    .map_or(ConnectionOutcome::Closed(reason), ConnectionOutcome::Ended);
+                self.terminate(outcome);
                 return;
             }
             // RFCOMM accepts one MTU at a time. The write-completion callback
@@ -460,6 +468,7 @@ impl Live {
         {
             let reason = match &outcome {
                 ConnectionOutcome::Closed(reason) => *reason,
+                ConnectionOutcome::Ended(_) => CloseReason::EngineEnd,
                 ConnectionOutcome::Failed(_) => CloseReason::IoError,
                 ConnectionOutcome::TimedOut => CloseReason::HostStop,
             };
@@ -525,7 +534,7 @@ fn select_profile<'a>(
 ) -> Result<MatchedPlugin<'a>, ConnectionOutcome> {
     match source {
         DiscoverySource::Fresh => matched_profile(registry.select(facts)),
-        DiscoverySource::CachedAfterTimeout => match registry.select_cached(facts) {
+        DiscoverySource::CachedAfterTimeout => match registry.select_retained(facts) {
             Selection::Matched(profile) => Ok(profile),
             _ => Err(ConnectionOutcome::TimedOut),
         },
@@ -549,7 +558,7 @@ mod tests {
     use crate::registry::Registration;
     use bluebabel_device_contract::{
         Availability, Battery, BatteryReading, Component, Effect, Engine, Identity, Input, Noise,
-        NoiseOption, Section,
+        NoiseOption, Section, WriteLevel,
     };
     use uuid::Uuid;
 
@@ -557,7 +566,7 @@ mod tests {
 
     const SERVICE: Uuid = Uuid::from_u128(0x234d4b93_033e_4d3c_a8d9_cfc629f688e1);
     const MANIFEST: &str = r#"
-format = "0.1"
+format = "0.2"
 id = "test-audio"
 version = "0.1.0"
 
@@ -594,7 +603,7 @@ pnp = { source = "usb", vendor = 0x1234, product = 0x5678 }
     #[test]
     fn timed_out_sdp_uses_only_the_channel_of_a_product_specific_service() {
         const GENERIC: &str = r#"
-format = "0.1"
+format = "0.2"
 id = "generic-audio"
 version = "0.1.0"
 [[model]]
@@ -632,6 +641,27 @@ service_uuid = "234d4b93-033e-4d3c-a8d9-cfc629f688e1"
         }
         discovery.source = DiscoverySource::Fresh;
         assert_eq!(select_channel(&registry, &discovery).unwrap().1, 11);
+    }
+
+    #[test]
+    fn an_ended_session_is_described_by_the_reason_its_engine_gave() {
+        let described = [
+            (
+                ConnectionOutcome::Ended(EndReason::Unresponsive),
+                "This device didn’t respond",
+            ),
+            (
+                ConnectionOutcome::Ended(EndReason::Unsupported),
+                "This device isn’t supported yet",
+            ),
+            (
+                ConnectionOutcome::Closed(CloseReason::ReadyTimeout),
+                "Connection timed out",
+            ),
+        ];
+        for (outcome, text) in described {
+            assert_eq!(outcome.to_string(), text);
+        }
     }
 
     #[test]
@@ -686,7 +716,7 @@ service_uuid = "234d4b93-033e-4d3c-a8d9-cfc629f688e1"
             options: vec![NoiseOption {
                 id: "quiet".into(),
                 label: "Quiet".into(),
-                selectable: true,
+                write: WriteLevel::Verified,
                 tag: None,
             }],
             current: Some("quiet".into()),

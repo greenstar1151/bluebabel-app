@@ -32,7 +32,7 @@ mod tests {
         registry::{Registry, Selection},
         session::{RequestOutcome, Session},
     };
-    use bluebabel_device_contract::CloseReason;
+    use bluebabel_device_contract::{CloseReason, WriteLevel};
 
     const BUDS4_PRO: Recording<'static> = Recording {
         discovery: include_str!("../plugins/galaxy-buds/fixtures/buds4-pro-discovery.toml"),
@@ -72,7 +72,7 @@ mod tests {
                 .noise
                 .options
                 .iter()
-                .all(|option| option.selectable)
+                .all(|option| option.write == WriteLevel::Verified)
         );
     }
 
@@ -216,8 +216,8 @@ mod tests {
             .noise
             .options
             .iter()
-            .find(|option| option.selectable && option.id != observed)
-            .expect("expected another selectable noise mode")
+            .find(|option| option.write == WriteLevel::Verified && option.id != observed)
+            .expect("expected another verified noise mode")
             .id
             .clone();
 

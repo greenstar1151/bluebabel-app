@@ -4,7 +4,7 @@ The WH-1000XM6 profile reports the headset's model name, firmware version, and b
 
 ## Host integration
 
-Register `bluebabel_sony_mdr_v2::MANIFEST` and `create_engine` together. The [manifest](plugin.toml) matches the MDR V2 service and the model's USB vendor and product IDs. The host opens the advertised RFCOMM service on a paired device, creates a fresh engine for the matched model ID, and drives it through [the 0.1 session interface](../../spec/0.1/session.md).
+Register `bluebabel_sony_mdr_v2::MANIFEST` and `create_engine` together. The [manifest](plugin.toml) matches the MDR V2 service and the model's USB vendor and product IDs. The host opens the advertised RFCOMM service on a paired device, creates a fresh engine for the matched model ID, and drives it through [the 0.2 session interface](../../spec/0.2/session.md).
 
 ## Device evidence
 

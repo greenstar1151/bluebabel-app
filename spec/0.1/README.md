@@ -1,6 +1,6 @@
 # Device plugin specification 0.1
 
-Development specification, selected by `format = "0.1"`.
+Development specification, selected by `format = "0.1"`. Superseded by [0.2](../0.2/README.md).
 
 A host uses this contract to select a protocol-family plugin for a paired Bluetooth audio device and run one engine for each connection. A plugin supplies model profiles, understands the device's wire protocol, and reports identity, battery and noise control state. Version 0.1 defines one RFCOMM byte stream per connection. A host can implement the interface in any language.
 

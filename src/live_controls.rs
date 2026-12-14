@@ -14,7 +14,7 @@ use gpui_kit::*;
 
 use crate::icons::{Icon, status_mark};
 use crate::live::{ConnectionOutcome, Phase};
-use crate::session::{RequestError, RequestOutcome};
+use crate::session::{RequestError, RequestOutcome, accepts_write};
 use crate::{DeviceSnapshot, DeviceView};
 
 impl DeviceView {
@@ -789,7 +789,11 @@ impl DeviceView {
         };
 
         let ready = live.phase_for(address) == Phase::Ready && !stale;
-        let has_selectable = device.noise.options.iter().any(|option| option.selectable);
+        let has_selectable = device
+            .noise
+            .options
+            .iter()
+            .any(|option| accepts_write(option.write, crate::EXPERIMENTAL_WRITES));
         let pending = live.pending_label_for(address);
         let can_write = ready && available && has_selectable && pending.is_none();
         let group_disabled = pending.is_some() || !ready;
@@ -950,7 +954,10 @@ fn is_error_outcome(outcome: &ConnectionOutcome) -> bool {
         outcome,
         ConnectionOutcome::Failed(_)
             | ConnectionOutcome::TimedOut
-            | ConnectionOutcome::Closed(CloseReason::EngineEnd | CloseReason::IoError)
+            | ConnectionOutcome::Ended(_)
+            | ConnectionOutcome::Closed(
+                CloseReason::EngineEnd | CloseReason::IoError | CloseReason::ReadyTimeout
+            )
     )
 }
 

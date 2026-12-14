@@ -1,4 +1,4 @@
-//! Registration and selection for native device plugins using format 0.1.
+//! Registration and selection for native device plugins using format 0.2.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::LazyLock;
@@ -24,12 +24,30 @@ pub struct DiscoveredDevice {
     pub pnp: Option<Pnp>,
 }
 
+/// The PnP ID a device publishes in its Device ID service record.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq)]
 #[serde(deny_unknown_fields)]
 pub struct Pnp {
     pub source: PnpSource,
     pub vendor: u16,
     pub product: u16,
+}
+
+/// A profile's PnP predicate. Without a product it matches every product of the vendor.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq)]
+#[serde(deny_unknown_fields)]
+struct PnpPredicate {
+    source: PnpSource,
+    vendor: u16,
+    product: Option<u16>,
+}
+
+impl PnpPredicate {
+    fn matches(self, pnp: Pnp) -> bool {
+        self.source == pnp.source
+            && self.vendor == pnp.vendor
+            && self.product.is_none_or(|product| product == pnp.product)
+    }
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq)]
@@ -125,13 +143,14 @@ impl Registry {
         &self.diagnostics
     }
 
-    /// Selects the unique most specific match using the device's advertised services and PnP ID.
+    /// Selects the unique most specific match from facts a completed service query supplied.
     pub fn select(&self, device: &DiscoveredDevice) -> Selection<'_> {
         self.select_profile(device, false)
     }
 
-    /// Cached service records require a profile with an exact PnP tuple and service UUID.
-    pub fn select_cached(&self, device: &DiscoveredDevice) -> Selection<'_> {
+    /// Selects from service records the platform retained from an earlier query.
+    /// Only profiles with a PnP predicate are eligible.
+    pub fn select_retained(&self, device: &DiscoveredDevice) -> Selection<'_> {
         self.select_profile(device, true)
     }
 
@@ -142,11 +161,16 @@ impl Registry {
             for model in &plugin.models {
                 if (require_pnp && model.pnp.is_none())
                     || !device.services.contains(&model.service_uuid)
-                    || model.pnp.is_some_and(|pnp| device.pnp != Some(pnp))
+                    || model
+                        .pnp
+                        .is_some_and(|pnp| !device.pnp.is_some_and(|fact| pnp.matches(fact)))
                 {
                     continue;
                 }
-                let rank = u8::from(model.pnp.is_some());
+                // Service alone, service with vendor, service with vendor and product.
+                let rank = model
+                    .pnp
+                    .map_or(0, |pnp| 1 + u8::from(pnp.product.is_some()));
                 if best_rank.is_none_or(|best| rank > best) {
                     best_rank = Some(rank);
                     selection = Selection::Matched(MatchedPlugin {
@@ -187,9 +211,9 @@ impl Manifest {
             format: String,
         }
         let header: Header = toml::from_str(text).map_err(|e| e.to_string())?;
-        if header.format != "0.1" {
+        if header.format != "0.2" {
             return Err(format!(
-                "unsupported manifest format {:?} (expected 0.1)",
+                "unsupported manifest format {:?} (expected 0.2)",
                 header.format
             ));
         }
@@ -238,11 +262,11 @@ impl Manifest {
             if !selectors.insert((model.service_uuid, model.pnp)) {
                 return Err(format!("model {:?} repeats a selector", model.id));
             }
-            if model.pnp.is_none()
+            if model.pnp.and_then(|pnp| pnp.product).is_none()
                 && model.service_uuid.as_bytes()[4..] == BLUETOOTH_BASE_UUID.as_bytes()[4..]
             {
                 return Err(format!(
-                    "model {:?} requires a PnP tuple for its Bluetooth base UUID",
+                    "model {:?} requires a PnP product for its Bluetooth base UUID",
                     model.id
                 ));
             }
@@ -257,7 +281,7 @@ struct Model {
     id: String,
     #[serde(deserialize_with = "manifest_uuid")]
     service_uuid: Uuid,
-    pnp: Option<Pnp>,
+    pnp: Option<PnpPredicate>,
 }
 
 fn manifest_uuid<'de, D: Deserializer<'de>>(deserializer: D) -> Result<Uuid, D::Error> {

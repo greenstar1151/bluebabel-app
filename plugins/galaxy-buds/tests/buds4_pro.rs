@@ -1,6 +1,6 @@
 use bluebabel_device_contract::{
     Availability, Battery, BatteryReading, Component, Effect, Engine, Identity, Input, NoiseTag,
-    Section, WriteOutcome,
+    Section, WriteLevel, WriteOutcome,
 };
 use bluebabel_galaxy_buds::create_engine;
 
@@ -100,7 +100,12 @@ fn recorded_extended_status_reports_readings_and_becomes_ready_across_chunk_size
             .find(|option| option.id == "cancelling")
             .unwrap();
         assert_eq!(current.tag, Some(NoiseTag::Cancelling));
-        assert!(noise.options.iter().all(|option| option.selectable));
+        assert!(
+            noise
+                .options
+                .iter()
+                .all(|option| option.write == WriteLevel::Verified)
+        );
     }
 }
 

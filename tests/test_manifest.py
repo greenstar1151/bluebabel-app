@@ -10,7 +10,7 @@ from pathlib import Path
 from jsonschema import Draft202012Validator, validators
 
 
-SPEC = Path(__file__).resolve().parents[1] / "spec" / "0.1"
+SPEC = Path(__file__).resolve().parents[1] / "spec" / "0.2"
 
 # TOML distinguishes an integer from a float even when both have the same value.
 TomlValidator = validators.extend(
@@ -64,7 +64,7 @@ class ManifestTests(unittest.TestCase):
                 partial = self.example.copy()
                 del partial[key]
                 self.assertFalse(self.validator.is_valid(partial))
-        for patch in ({"format": 0.1}, {"format": "0.2"}, {"model": []}, {"extra": 1}):
+        for patch in ({"format": 0.2}, {"format": "0.1"}, {"model": []}, {"extra": 1}):
             with self.subTest(patch=patch):
                 self.assertFalse(self.validator.is_valid(self.example | patch))
 
@@ -77,10 +77,14 @@ class ManifestTests(unittest.TestCase):
                 self.assertFalse(self.validator.is_valid(self.example | {"id": name}))
 
     def test_model_and_pnp_fields(self):
-        model = self.example["model"][1]
+        model = self.example["model"][2]
         pnp = model["pnp"]
-        bluetooth = model | {"pnp": {"source": "bluetooth", "vendor": 0, "product": 65535}}
-        self.validator.validate(self.example | {"model": [bluetooth]})
+        for valid in (
+            {"source": "bluetooth", "vendor": 0, "product": 65535},
+            {"source": "bluetooth", "vendor": 65535},
+        ):
+            with self.subTest(pnp=valid):
+                self.validator.validate(self.example | {"model": [model | {"pnp": valid}]})
 
         invalid = [
             {"id": "Unknown"},
@@ -89,6 +93,7 @@ class ManifestTests(unittest.TestCase):
             {"service_uuid": "1101"},
             {"extra": 1},
             {"pnp": {"vendor": 1, "product": 2}},
+            {"pnp": {"source": "usb", "product": 2}},
             {"pnp": pnp | {"source": "other"}},
             {"pnp": pnp | {"vendor": -1}},
             {"pnp": pnp | {"product": 65536}},
@@ -101,14 +106,14 @@ class ManifestTests(unittest.TestCase):
             with self.subTest(patch=patch):
                 self.assertFalse(self.validator.is_valid(self.example | {"model": [model | patch]}))
 
-    def test_assigned_service_requires_pnp(self):
+    def test_assigned_service_requires_a_pnp_product(self):
         assigned_service = "00001101-0000-1000-8000-00805f9b34fb"
         for profile in self.example["model"]:
             with self.subTest(profile=profile["id"]):
                 model = profile | {"service_uuid": assigned_service}
                 self.assertEqual(
                     self.validator.is_valid(self.example | {"model": [model]}),
-                    "pnp" in profile,
+                    "product" in profile.get("pnp", {}),
                 )
 
 

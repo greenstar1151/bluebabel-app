@@ -1,7 +1,7 @@
 use crate::wire::{self, Decoder};
 use bluebabel_device_contract::{
-    Availability, Battery, BatteryReading, Component, Effect, Engine, Identity, Input, Noise,
-    NoiseOption, NoiseTag, RequestId, Section, WriteOutcome,
+    Availability, Battery, BatteryReading, Component, Effect, EndReason, Engine, Identity, Input,
+    Noise, NoiseOption, NoiseTag, RequestId, Section, WriteLevel, WriteOutcome,
 };
 
 const DEBUG_ALL_DATA: u8 = 0x26;
@@ -234,7 +234,7 @@ impl Engine for GalaxyBuds {
             Input::TimerFired(HANDSHAKE) => {
                 if self.phase == Phase::Handshaking {
                     self.phase = Phase::Ended;
-                    vec![Effect::End]
+                    vec![Effect::End(EndReason::Unresponsive)]
                 } else {
                     Vec::new()
                 }
@@ -294,7 +294,8 @@ fn noise(mode: u8) -> Effect {
         .map(|(id, label, tag)| NoiseOption {
             id: id.into(),
             label: label.into(),
-            selectable: true,
+            // Device evidence for the registered model covers all four modes.
+            write: WriteLevel::Verified,
             tag: Some(tag),
         })
         .collect();
@@ -395,7 +396,10 @@ mod tests {
                 delay_ms: HANDSHAKE_MS,
             }]
         );
-        assert_eq!(silent.step(Input::TimerFired(HANDSHAKE)), [Effect::End]);
+        assert_eq!(
+            silent.step(Input::TimerFired(HANDSHAKE)),
+            [Effect::End(EndReason::Unresponsive)]
+        );
         assert!(silent.step(Input::TimerFired(HANDSHAKE)).is_empty());
         assert!(
             silent
@@ -415,7 +419,10 @@ mod tests {
                 .step(Input::Received(&test_frame(0xff, &[1, 2, 3], 0)))
                 .is_empty()
         );
-        assert_eq!(noisy.step(Input::TimerFired(HANDSHAKE)), [Effect::End]);
+        assert_eq!(
+            noisy.step(Input::TimerFired(HANDSHAKE)),
+            [Effect::End(EndReason::Unresponsive)]
+        );
     }
 
     #[test]
@@ -544,7 +551,12 @@ mod tests {
             panic!("expected initial noise section");
         };
         assert_eq!(initial.current.as_deref(), Some("off"));
-        assert!(initial.options.iter().all(|option| option.selectable));
+        assert!(
+            initial
+                .options
+                .iter()
+                .all(|option| option.write == WriteLevel::Verified)
+        );
 
         // 0x42 delivery-only ACK (no mode byte) cannot confirm.
         assert_eq!(
