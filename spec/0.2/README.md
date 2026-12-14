@@ -2,7 +2,7 @@
 
 Development specification, selected by `format = "0.2"`.
 
-A host uses this contract to select a protocol-family plugin for a paired Bluetooth audio device and run one engine for each connection. A plugin supplies model profiles, understands the device's wire protocol, and reports identity, battery and noise control state. Version 0.2 defines one RFCOMM byte stream per connection. A host can implement the interface in any language.
+A host uses this contract to select a protocol-family plugin for a paired Bluetooth audio device and run one engine for each connection. A plugin supplies model profiles, understands the device's wire protocol, and reports identity, battery, placement and noise control state. Version 0.2 defines one RFCOMM byte stream per connection. A host can implement the interface in any language.
 
 The [manifest schema](manifest.schema.json) defines the structure of the parsed TOML. The selection rules below and the [session contract](session.md) define observable behavior. A conforming implementation must satisfy both. The [conformance cases](conformance.md) illustrate how to check them. In these documents, “must” describes a requirement and “may” describes a choice.
 
@@ -22,6 +22,8 @@ A valid 0.1 manifest is a valid 0.2 manifest once its `format` value is changed,
 - Selection distinguishes a service query completed for the connection attempt from records the platform retained, and limits which profiles retained records can select.
 - A noise option reports a `write` level (`none`, `experimental` or `verified`) where 0.1 reported a boolean `selectable`.
 - `End` carries a reason, and the host bounds the handshake with a ready deadline that closes the generation as `ready_timeout`.
+- A `placement` section reports where each component of the device is.
+- A noise option can carry a `restriction`, a condition the device sets on changing to it. The host accepts no request for a restricted option.
 
 ## Manifest
 

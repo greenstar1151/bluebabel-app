@@ -20,7 +20,7 @@ The host constructs the engine with the selected model ID and delivers `Opened` 
 | `Send(bytes)` | Queue nonempty bytes in effect order. Drain the stream in order, handling partial writes. An I/O failure ends the generation. |
 | `Arm(key, delay_ms)`, `Cancel(key)` | Set or replace a one-shot timer, or remove it. An absent key can be cancelled. A replaced or cancelled arm must never fire, including a callback already queued for dispatch. |
 | `Ready` | Mark the handshake complete and disarm the ready deadline. Further `Ready` effects have no effect. The host may now accept requests for available features. |
-| `Publish(section, value)` | Replace the complete identity, battery or noise section as defined below. Observations apply both before and after `Ready`. |
+| `Publish(section, value)` | Replace the complete identity, battery, noise or placement section as defined below. Observations apply both before and after `Ready`. |
 | `Finish(request, outcome)` | Settle a pending request according to the confirmation rules below. |
 | `End(reason)` | Close the generation with `engine_end` and keep the reason, `unresponsive` or `unsupported`, for the host's report of the close. End must be the final effect of the step. |
 
@@ -45,13 +45,14 @@ The host uses the end reason to explain the close and to decide whether to sugge
 
 ## Published state
 
-Each section starts unknown. An omitted optional value means unknown. Each publication replaces the whole section, including its lists. A plugin reporting one changed earbud must include the other readings it still knows. The host can then distinguish a removed component from one whose battery happens to be empty.
+Each section starts unknown. An omitted optional value means unknown. Each publication replaces the whole section, including its lists. A plugin reporting one changed earbud must include the other readings it still knows. The host can then distinguish a component the device no longer reports from one whose battery happens to be empty.
 
 | Section | Fields and rules |
 | --- | --- |
 | `identity` | Optional nonempty text fields `model_name` and `firmware` as identified by the engine. An OS display name can be presented separately. |
 | `battery` | `availability` and a list of readings. Each reading has a unique component ID (`headset`, `left`, `right` or `case`), optional integer `percent` from 0 to 100 inclusive, and optional boolean `charging`. Zero and false are valid observations. |
-| `noise` | `availability`, an ordered list of options, and an optional `current` option ID. Each option has a unique `id`, a nonempty display `label`, a `write` level (`none`, `experimental` or `verified`), and an optional semantic `tag` (`off`, `cancelling`, `ambient` or `adaptive`). |
+| `noise` | `availability`, an ordered list of options, and an optional `current` option ID. Each option has a unique `id`, a nonempty display `label`, a `write` level (`none`, `experimental` or `verified`), an optional semantic `tag` (`off`, `cancelling`, `ambient` or `adaptive`), and an optional `restriction` (`needs_both_worn` or `needs_worn`). |
+| `placement` | `availability` and a list of readings. Each reading has a unique component ID (`headset`, `left` or `right`) and a `state`: `worn`, `removed` for a component that is neither worn nor in its case, or `in_case`. A component whose state the engine does not know has no reading. |
 
 Availability is `unknown` before discovery, `unsupported` when the engine establishes that the device lacks the feature, or `available` when support is known. An unknown or unsupported feature has an empty list and no current value. An available feature may still be waiting for its first reading.
 
@@ -67,9 +68,18 @@ The write level states how far the plugin vouches for changing to that option on
 
 An engine must report `none` when it cannot interpret the device reports it would need to build the command safely. A later publication can change an option's level as the engine learns more about the device.
 
+A restriction is a condition the device sets on changing to an option. It differs from the write level, which states what the plugin can do. A device can turn down a mode because of how it is being worn, and a restriction tells the user what would make the option available.
+
+| Restriction | Meaning |
+| --- | --- |
+| `needs_both_worn` | The device accepts the option only while both earbuds are worn. |
+| `needs_worn` | The device accepts the option only while it is worn. |
+
+An engine reports a restriction only when the plugin's evidence for the model shows the device turning the option down in the state its reports describe. Without that evidence, or while a report the rule depends on is missing, the option carries no restriction and the device's answer to a request decides the outcome. The engine publishes the noise section again when a restriction appears or lifts. The `current` option can carry a restriction.
+
 ## Changing a noise mode
 
-An option is eligible when its write level is `verified`, or when it is `experimental` and the user has opted in to experimental writes in the host. The opt-in is host state. The engine receives no input for it and reports the same levels either way, so a recorded session replays identically under either setting.
+An option is eligible when it carries no restriction and its write level permits the request. A `verified` level permits it. An `experimental` level permits it only when the user has opted in to experimental writes in the host. The opt-in is host state. The engine receives no input for it and reports the same levels either way, so a recorded session replays identically under either setting.
 
 The host checks each request in order. A closed or unready session returns `not_ready`. An unavailable noise feature or an absent or ineligible option returns `unavailable`. Otherwise, an outstanding request returns `busy`. These are immediate results to the caller. The host delivers no input to the engine for them. For an accepted request it assigns an ID, marks it pending, starts the deadline and dispatches `SetMode`. The last reported `current` remains visible separately from the pending target. An eligible request for the observed mode still goes to the engine for fresh evidence. A `Publish` that removes the pending option updates the observation. Only `Finish`, expiry or close settles the request.
 
