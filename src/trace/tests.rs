@@ -28,6 +28,8 @@ impl Counting {
             label: id.to_uppercase(),
             write,
             tag,
+            // The option is restricted until the device reports a mode.
+            restriction: (id == "quiet" && current.is_none()).then_some(Restriction::NeedsBothWorn),
         };
         Section::Noise(Noise {
             availability: Availability::Available,
@@ -71,6 +73,19 @@ impl Engine for Counting {
                                 component: Component::Case,
                                 percent: None,
                                 charging: None,
+                            },
+                        ],
+                    })),
+                    Effect::Publish(Section::Placement(Placement {
+                        availability: Availability::Available,
+                        readings: vec![
+                            PlacementReading {
+                                component: Component::Left,
+                                state: PlacementState::Worn,
+                            },
+                            PlacementReading {
+                                component: Component::Right,
+                                state: PlacementState::InCase,
                             },
                         ],
                     })),
@@ -200,8 +215,11 @@ const EXPECTED: &str = concat!(
     r#"{"type":"publish","section":"identity","value":{"model_name":"Studio"}},"#,
     r#"{"type":"publish","section":"battery","value":{"availability":"available","readings":["#,
     r#"{"component":"left","percent":3,"charging":false},{"component":"case"}]}},"#,
+    r#"{"type":"publish","section":"placement","value":{"availability":"available","readings":["#,
+    r#"{"component":"left","state":"worn"},{"component":"right","state":"in_case"}]}},"#,
     r#"{"type":"publish","section":"noise","value":{"availability":"available","options":["#,
-    r#"{"id":"quiet","label":"QUIET","write":"verified","tag":"cancelling"},"#,
+    r#"{"id":"quiet","label":"QUIET","write":"verified","tag":"cancelling","#,
+    r#""restriction":"needs_both_worn"},"#,
     r#"{"id":"outside","label":"OUTSIDE","write":"experimental","tag":"ambient"},"#,
     r#"{"id":"custom","label":"CUSTOM","write":"none"}]}},"#,
     r#"{"type":"ready"}]}"#,
@@ -397,7 +415,7 @@ fn a_sink_that_fails_ends_the_trace_and_leaves_the_engine_running() {
     )
     .unwrap();
     assert_eq!(recorder.step(Input::Opened).len(), 2);
-    assert_eq!(recorder.step(Input::Received(&[0x07])).len(), 5);
+    assert_eq!(recorder.step(Input::Received(&[0x07])).len(), 6);
     assert_eq!(
         recorder.step(Input::TimerFired("hello")),
         [Effect::End(EndReason::Unresponsive)]

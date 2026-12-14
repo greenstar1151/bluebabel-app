@@ -1,7 +1,7 @@
 use std::sync::{Arc, Mutex, mpsc::TryRecvError};
 use std::time::Duration;
 
-use bluebabel_device_contract::{Identity, Noise, NoiseOption, NoiseTag, Section};
+use bluebabel_device_contract::{Identity, Noise, NoiseOption, NoiseTag, Restriction, Section};
 
 use super::*;
 
@@ -95,6 +95,7 @@ fn modes(current: &str) -> Effect {
             label: id.into(),
             write,
             tag: Some(tag),
+            restriction: None,
         })
         .collect(),
         current: Some(current.into()),
@@ -285,6 +286,7 @@ fn an_experimental_option_is_eligible_only_with_the_opt_in() {
         label: id.into(),
         write,
         tag: None,
+        restriction: None,
     })
     .collect();
     let (mut session, _, script) = open(vec![
@@ -313,6 +315,46 @@ fn an_experimental_option_is_eligible_only_with_the_opt_in() {
     assert_eq!(session.pending_request(), Some((request.id, "outside")));
     assert_eq!(session.snapshot().noise.current.as_deref(), Some("locked"));
     script.expect_inputs(&[Event::SetMode(request.id, "outside".into(), 10)]);
+}
+
+#[test]
+fn a_restricted_option_is_ineligible_until_the_restriction_lifts() {
+    let noise = |restriction| {
+        let options = [("quiet", restriction), ("outside", None)]
+            .into_iter()
+            .map(|(id, restriction)| NoiseOption {
+                id: id.into(),
+                label: id.into(),
+                write: WriteLevel::Verified,
+                tag: None,
+                restriction,
+            })
+            .collect();
+        Effect::Publish(Section::Noise(Noise {
+            availability: Availability::Available,
+            options,
+            current: Some("outside".into()),
+        }))
+    };
+    let (mut session, _, script) =
+        open(vec![Effect::Ready, noise(Some(Restriction::NeedsBothWorn))]);
+
+    // The opt-in for experimental writes does not override the device's condition.
+    for experimental_writes in [false, true] {
+        session.set_experimental_writes(experimental_writes);
+        assert_eq!(
+            session.set_mode("quiet", timeout()).err(),
+            Some(RequestError::Unavailable)
+        );
+    }
+    script.expect_inputs(&[]);
+    assert_eq!(session.snapshot().noise.current.as_deref(), Some("outside"));
+
+    script.respond_with(vec![noise(None)]);
+    session.receive(session.generation(), &[1]);
+    script.expect_inputs(&[Event::Received(vec![1])]);
+    let request = session.set_mode("quiet", timeout()).unwrap();
+    script.expect_inputs(&[Event::SetMode(request.id, "quiet".into(), 10)]);
 }
 
 #[test]

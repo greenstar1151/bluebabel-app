@@ -1,6 +1,8 @@
 use std::{error::Error, fmt, io};
 
-use bluebabel_device_contract::{Battery, CloseReason, Engine, Identity, Noise, Section};
+use bluebabel_device_contract::{
+    Battery, CloseReason, Engine, Identity, Noise, Placement, Section,
+};
 
 use crate::registry::{Registry, Selection};
 use crate::session::Session;
@@ -81,6 +83,7 @@ pub struct DeviceSnapshot {
     pub identity: Identity,
     pub battery: Battery,
     pub noise: Noise,
+    pub placement: Placement,
 }
 
 #[derive(Debug)]
@@ -120,6 +123,7 @@ impl DeviceSnapshot {
             Section::Identity(identity) => self.identity = identity,
             Section::Battery(battery) => self.battery = battery,
             Section::Noise(noise) => self.noise = noise,
+            Section::Placement(placement) => self.placement = placement,
         }
     }
 }

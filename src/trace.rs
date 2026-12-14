@@ -21,7 +21,8 @@ use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use bluebabel_device_contract::{
     Availability, Battery, BatteryReading, CloseReason, Component, Effect, EndReason, Engine,
-    Identity, Input, Noise, NoiseOption, NoiseTag, RequestId, Section, WriteLevel, WriteOutcome,
+    Identity, Input, Noise, NoiseOption, NoiseTag, Placement, PlacementReading, PlacementState,
+    RequestId, Restriction, Section, WriteLevel, WriteOutcome,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -254,6 +255,7 @@ enum SectionRecord<'a> {
     Identity(IdentityRecord<'a>),
     Battery(BatteryRecord),
     Noise(NoiseRecord<'a>),
+    Placement(PlacementRecord),
 }
 
 /// An absent field is an unknown value, as in the session contract.
@@ -295,6 +297,20 @@ struct OptionRecord<'a> {
     write: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     tag: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    restriction: Option<&'static str>,
+}
+
+#[derive(Serialize)]
+struct PlacementRecord {
+    availability: &'static str,
+    readings: Vec<PlacementReadingRecord>,
+}
+
+#[derive(Serialize)]
+struct PlacementReadingRecord {
+    component: &'static str,
+    state: &'static str,
 }
 
 impl<'a> From<&'a Effect> for EffectRecord<'a> {
@@ -353,6 +369,26 @@ impl<'a> From<&'a Section> for SectionRecord<'a> {
                 options: options.iter().map(OptionRecord::from).collect(),
                 current: current.as_deref(),
             }),
+            Section::Placement(Placement {
+                availability,
+                readings,
+            }) => Self::Placement(PlacementRecord {
+                availability: availability_name(*availability),
+                readings: readings.iter().map(PlacementReadingRecord::from).collect(),
+            }),
+        }
+    }
+}
+
+impl From<&PlacementReading> for PlacementReadingRecord {
+    fn from(reading: &PlacementReading) -> Self {
+        Self {
+            component: component_name(reading.component),
+            state: match reading.state {
+                PlacementState::Worn => "worn",
+                PlacementState::Removed => "removed",
+                PlacementState::InCase => "in_case",
+            },
         }
     }
 }
@@ -360,12 +396,7 @@ impl<'a> From<&'a Section> for SectionRecord<'a> {
 impl From<&BatteryReading> for ReadingRecord {
     fn from(reading: &BatteryReading) -> Self {
         Self {
-            component: match reading.component {
-                Component::Headset => "headset",
-                Component::Left => "left",
-                Component::Right => "right",
-                Component::Case => "case",
-            },
+            component: component_name(reading.component),
             percent: reading.percent,
             charging: reading.charging,
         }
@@ -388,7 +419,20 @@ impl<'a> From<&'a NoiseOption> for OptionRecord<'a> {
                 NoiseTag::Ambient => "ambient",
                 NoiseTag::Adaptive => "adaptive",
             }),
+            restriction: option.restriction.map(|restriction| match restriction {
+                Restriction::NeedsBothWorn => "needs_both_worn",
+                Restriction::NeedsWorn => "needs_worn",
+            }),
         }
+    }
+}
+
+fn component_name(component: Component) -> &'static str {
+    match component {
+        Component::Headset => "headset",
+        Component::Left => "left",
+        Component::Right => "right",
+        Component::Case => "case",
     }
 }
 

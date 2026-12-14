@@ -40,6 +40,7 @@ impl Mode {
                 WriteLevel::None
             },
             tag: Some(tag),
+            restriction: None,
         }
     }
 }

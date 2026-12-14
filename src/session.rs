@@ -9,8 +9,8 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::time::{Duration, Instant};
 
 use bluebabel_device_contract::{
-    Availability, CloseReason, Effect, EndReason, Engine, Input, RequestId, Section, WriteLevel,
-    WriteOutcome,
+    Availability, CloseReason, Effect, EndReason, Engine, Input, NoiseOption, RequestId, Section,
+    WriteLevel, WriteOutcome,
 };
 
 use crate::DeviceSnapshot;
@@ -26,6 +26,12 @@ pub fn accepts_write(level: WriteLevel, experimental_writes: bool) -> bool {
         WriteLevel::Experimental => experimental_writes,
         WriteLevel::None => false,
     }
+}
+
+/// Whether the host accepts a request for this option: its write level permits the
+/// request and the device sets no restriction on it.
+pub fn is_eligible(option: &NoiseOption, experimental_writes: bool) -> bool {
+    option.restriction.is_none() && accepts_write(option.write, experimental_writes)
 }
 
 /// Identifies the connection that registered a transport callback.
@@ -73,6 +79,7 @@ struct Publications {
     identity: bool,
     battery: bool,
     noise: bool,
+    placement: bool,
 }
 
 /// Owns a fresh engine from transport open through its final `Closed` input.
@@ -167,8 +174,9 @@ impl Session {
             identity,
             battery,
             noise,
+            placement,
         } = self.publications;
-        (identity || battery || noise).then_some(&self.snapshot)
+        (identity || battery || noise || placement).then_some(&self.snapshot)
     }
 
     #[cfg(target_os = "macos")]
@@ -183,6 +191,9 @@ impl Session {
         }
         if publications.noise {
             history.noise = snapshot.noise;
+        }
+        if publications.placement {
+            history.placement = snapshot.placement;
         }
     }
 
@@ -255,7 +266,7 @@ impl Session {
             || !noise
                 .options
                 .iter()
-                .any(|o| o.id == option && accepts_write(o.write, self.experimental_writes))
+                .any(|o| o.id == option && is_eligible(o, self.experimental_writes))
         {
             return Err(RequestError::Unavailable);
         }
@@ -352,6 +363,7 @@ impl Session {
                         Section::Identity(_) => self.publications.identity = true,
                         Section::Battery(_) => self.publications.battery = true,
                         Section::Noise(_) => self.publications.noise = true,
+                        Section::Placement(_) => self.publications.placement = true,
                     }
                     self.snapshot.publish(section);
                 }

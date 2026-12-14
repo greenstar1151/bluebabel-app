@@ -73,6 +73,7 @@ pub enum Section {
     Identity(Identity),
     Battery(Battery),
     Noise(Noise),
+    Placement(Placement),
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -123,6 +124,18 @@ pub struct NoiseOption {
     pub label: String,
     pub write: WriteLevel,
     pub tag: Option<NoiseTag>,
+    /// Why the device does not accept a change to this option in its present state.
+    pub restriction: Option<Restriction>,
+}
+
+/// A condition the device sets on an option. The host accepts no request for the
+/// option while the engine reports one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Restriction {
+    /// The device accepts the option only while both earbuds are worn.
+    NeedsBothWorn,
+    /// The device accepts the option only while it is worn.
+    NeedsWorn,
 }
 
 /// How far the plugin vouches for changing to an option on the selected model.
@@ -135,6 +148,27 @@ pub enum WriteLevel {
     Experimental,
     /// The plugin's evidence for this model shows the write taking effect.
     Verified,
+}
+
+/// Where each part of the device is. A component whose state is unknown has no reading.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Placement {
+    pub availability: Availability,
+    pub readings: Vec<PlacementReading>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct PlacementReading {
+    pub component: Component,
+    pub state: PlacementState,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum PlacementState {
+    Worn,
+    /// Neither worn nor in its case.
+    Removed,
+    InCase,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

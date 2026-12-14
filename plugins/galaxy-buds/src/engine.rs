@@ -1,7 +1,8 @@
 use crate::wire::{self, Decoder};
 use bluebabel_device_contract::{
     Availability, Battery, BatteryReading, Component, Effect, EndReason, Engine, Identity, Input,
-    Noise, NoiseOption, NoiseTag, RequestId, Section, WriteLevel, WriteOutcome,
+    Noise, NoiseOption, NoiseTag, Placement, PlacementReading, PlacementState, RequestId,
+    Restriction, Section, WriteLevel, WriteOutcome,
 };
 
 const DEBUG_ALL_DATA: u8 = 0x26;
@@ -15,6 +16,11 @@ const HANDSHAKE: &str = "galaxy.handshake";
 const HANDSHAKE_MS: u32 = 5_000;
 const ORPHAN_DRAIN: &str = "galaxy.orphan-drain";
 const ORPHAN_DRAIN_MS: u32 = 2_000;
+
+// One nibble of a placement byte. The left earbud is the high nibble.
+const WORN: u8 = 1;
+const REMOVED: u8 = 2;
+const IN_CASE: u8 = 3;
 
 const MODES: [(&str, &str, NoiseTag); 4] = [
     ("off", "Off", NoiseTag::Off),
@@ -44,9 +50,18 @@ pub(crate) struct GalaxyBuds {
     decoder: Decoder,
     phase: Phase,
     observed_mode: Option<u8>,
+    /// The last placement byte whose two nibbles were both recognized.
+    placement: Option<[u8; 2]>,
+    /// The setting that lets a single worn earbud use every mode.
+    single_earbud_control: Option<bool>,
+    published_placement: Vec<PlacementReading>,
+    published_restrictions: Restrictions,
     pending: Option<PendingWrite>,
     orphaned_target: Option<u8>,
 }
+
+/// One entry for each mode, in the order of `MODES`.
+type Restrictions = [Option<Restriction>; 4];
 
 impl GalaxyBuds {
     pub(crate) fn new(model_name: &'static str) -> Self {
@@ -56,8 +71,89 @@ impl GalaxyBuds {
             decoder: Decoder::default(),
             phase: Phase::Idle,
             observed_mode: None,
+            placement: None,
+            single_earbud_control: None,
+            published_placement: Vec::new(),
+            published_restrictions: [None; 4],
             pending: None,
             orphaned_target: None,
+        }
+    }
+
+    /// The modes the earbuds turn down as they are placed. With no earbud worn they
+    /// switch to off and keep it. A single worn earbud keeps off and ambient sound, and
+    /// takes the other modes only when the single earbud setting is on. Every other
+    /// combination, including one with a state this engine does not know, is unrestricted.
+    fn restrictions(&self) -> Restrictions {
+        let Some(states) = self.placement else {
+            return [None; 4];
+        };
+        match states.iter().filter(|state| **state == WORN).count() {
+            0 => {
+                let needs_worn = Some(Restriction::NeedsWorn);
+                [None, needs_worn, needs_worn, needs_worn]
+            }
+            1 if self.single_earbud_control == Some(false) => {
+                let needs_both = Some(Restriction::NeedsBothWorn);
+                [None, needs_both, None, needs_both]
+            }
+            _ => [None; 4],
+        }
+    }
+
+    fn noise(&mut self, mode: u8) -> Effect {
+        self.published_restrictions = self.restrictions();
+        noise(mode, self.published_restrictions)
+    }
+
+    /// Records what a report says about placement and the single earbud setting, and
+    /// publishes the placement when it changed. A report that carries no mode calls
+    /// `refresh_restrictions` afterwards.
+    fn observe_placement(
+        &mut self,
+        placement: Option<u8>,
+        single_earbud_control: Option<u8>,
+        effects: &mut Vec<Effect>,
+    ) {
+        match single_earbud_control {
+            Some(0) => self.single_earbud_control = Some(false),
+            Some(1) => self.single_earbud_control = Some(true),
+            _ => {}
+        }
+        let Some(byte) = placement else {
+            return;
+        };
+        let states = [byte >> 4, byte & 0x0f];
+        let readings: Vec<_> = [Component::Left, Component::Right]
+            .into_iter()
+            .zip(states)
+            .filter_map(|(component, state)| {
+                let state = match state {
+                    WORN => PlacementState::Worn,
+                    REMOVED => PlacementState::Removed,
+                    IN_CASE => PlacementState::InCase,
+                    _ => return None,
+                };
+                Some(PlacementReading { component, state })
+            })
+            .collect();
+        self.placement = (readings.len() == states.len()).then_some(states);
+        if readings != self.published_placement {
+            self.published_placement.clone_from(&readings);
+            effects.push(Effect::Publish(Section::Placement(Placement {
+                availability: Availability::Available,
+                readings,
+            })));
+        }
+    }
+
+    /// Publishes the noise section again when a report without a mode changed which
+    /// options the earbuds accept.
+    fn refresh_restrictions(&mut self, effects: &mut Vec<Effect>) {
+        if let Some(mode) = self.observed_mode
+            && self.restrictions() != self.published_restrictions
+        {
+            effects.push(self.noise(mode));
         }
     }
 
@@ -86,7 +182,7 @@ impl GalaxyBuds {
 
     fn handle_attributable_mode(&mut self, mode: u8, effects: &mut Vec<Effect>) {
         self.observed_mode = Some(mode);
-        effects.push(noise(mode));
+        effects.push(self.noise(mode));
 
         if self.orphaned_target == Some(mode) {
             self.clear_orphan(effects);
@@ -109,7 +205,7 @@ impl GalaxyBuds {
 
     fn handle_status_mode(&mut self, mode: u8, effects: &mut Vec<Effect>) {
         self.observed_mode = Some(mode);
-        effects.push(noise(mode));
+        effects.push(self.noise(mode));
 
         let Some(write) = self.pending else {
             return;
@@ -138,18 +234,43 @@ impl GalaxyBuds {
 
         for (id, payload) in frames {
             match (id, payload.as_slice()) {
-                (STATUS, [_, left, right, _, _, _, case, charging, ..]) => {
+                (STATUS, [_, left, right, _, _, placement, case, charging, ..]) => {
                     self.mark_observed(&mut became_ready, &mut effects);
                     effects.push(battery([*left, *right, *case], Some(*charging)));
+                    self.observe_placement(Some(*placement), None, &mut effects);
+                    self.refresh_restrictions(&mut effects);
                 }
-                (EXTENDED_STATUS, [_, _, left, right, _, _, _, case, _, _, _, _, mode, _, ..]) => {
-                    // Only the base extended status layout is established for this model.
+                (
+                    EXTENDED_STATUS,
+                    [
+                        _,
+                        _,
+                        left,
+                        right,
+                        _,
+                        _,
+                        placement,
+                        case,
+                        _,
+                        _,
+                        _,
+                        _,
+                        mode,
+                        _,
+                        tail @ ..,
+                    ],
+                ) => {
                     self.mark_observed(&mut became_ready, &mut effects);
                     effects.push(battery([*left, *right, *case], None));
+                    // The single earbud setting is byte 28 of the report.
+                    let setting = tail.get(14).copied();
+                    self.observe_placement(Some(*placement), setting, &mut effects);
                     self.handle_status_mode(*mode, &mut effects);
                 }
-                (MODE_UPDATE, [mode, ..]) => {
+                (MODE_UPDATE, [mode, tail @ ..]) => {
                     self.mark_observed(&mut became_ready, &mut effects);
+                    let (placement, setting) = (tail.first().copied(), tail.get(2).copied());
+                    self.observe_placement(placement, setting, &mut effects);
                     self.handle_attributable_mode(*mode, &mut effects);
                 }
                 (ACK, [MODE_SET, mode, ..]) => {
@@ -287,16 +408,18 @@ fn battery(levels: [u8; 3], charging: Option<u8>) -> Effect {
     }))
 }
 
-fn noise(mode: u8) -> Effect {
+fn noise(mode: u8, restrictions: Restrictions) -> Effect {
     let current = MODES.get(usize::from(mode)).map(|(id, _, _)| (*id).into());
     let options = MODES
         .into_iter()
-        .map(|(id, label, tag)| NoiseOption {
+        .zip(restrictions)
+        .map(|((id, label, tag), restriction)| NoiseOption {
             id: id.into(),
             label: label.into(),
             // Device evidence for the registered model covers all four modes.
             write: WriteLevel::Verified,
             tag: Some(tag),
+            restriction,
         })
         .collect();
     Effect::Publish(Section::Noise(Noise {
@@ -311,6 +434,231 @@ mod tests {
     use super::*;
     use crate::{create_engine, wire::test_frame};
     use bluebabel_device_contract::CloseReason;
+
+    /// A noise publication from earbuds that restrict no mode.
+    fn noise(mode: u8) -> Effect {
+        super::noise(mode, [None; 4])
+    }
+
+    const NEEDS_BOTH: Restrictions = [
+        None,
+        Some(Restriction::NeedsBothWorn),
+        None,
+        Some(Restriction::NeedsBothWorn),
+    ];
+    const NEEDS_WORN: Restrictions = [
+        None,
+        Some(Restriction::NeedsWorn),
+        Some(Restriction::NeedsWorn),
+        Some(Restriction::NeedsWorn),
+    ];
+
+    fn placement(states: [PlacementState; 2]) -> Effect {
+        let readings = [Component::Left, Component::Right]
+            .into_iter()
+            .zip(states)
+            .map(|(component, state)| PlacementReading { component, state })
+            .collect();
+        Effect::Publish(Section::Placement(Placement {
+            availability: Availability::Available,
+            readings,
+        }))
+    }
+
+    /// A short status report with both earbuds at 96% and the case at 71%.
+    fn status(placement: u8) -> Vec<u8> {
+        test_frame(STATUS, &[1, 96, 96, 1, 1, placement, 71, 0], 0)
+    }
+
+    /// An extended status report long enough to hold the single earbud setting.
+    fn extended_status(placement: u8, mode: u8, single_earbud_control: u8) -> Vec<u8> {
+        let mut payload = [0; 62];
+        (payload[2], payload[3]) = (96, 96);
+        payload[6] = placement;
+        payload[12] = mode;
+        payload[28] = single_earbud_control;
+        test_frame(EXTENDED_STATUS, &payload, 0)
+    }
+
+    /// A mode notification with the layout the earbuds send for a placement change.
+    fn mode_update(mode: u8, placement: u8, single_earbud_control: u8) -> Vec<u8> {
+        let payload = [
+            mode,
+            placement,
+            1,
+            single_earbud_control,
+            9,
+            9,
+            2,
+            2,
+            2,
+            2,
+            2,
+        ];
+        test_frame(MODE_UPDATE, &payload, 0)
+    }
+
+    fn opened_with(report: &[u8]) -> Box<dyn Engine> {
+        let mut engine = create_engine("buds4-pro").unwrap();
+        engine.step(Input::Opened);
+        engine.step(Input::Received(report));
+        Box::new(engine)
+    }
+
+    fn published(effects: &[Effect]) -> Vec<Effect> {
+        effects
+            .iter()
+            .filter(|effect| {
+                matches!(
+                    effect,
+                    Effect::Publish(Section::Placement(_) | Section::Noise(_))
+                )
+            })
+            .cloned()
+            .collect()
+    }
+
+    #[test]
+    fn placement_is_published_when_a_report_changes_it() {
+        use PlacementState::{InCase, Removed, Worn};
+
+        let mut engine = create_engine("buds4-pro").unwrap();
+        engine.step(Input::Opened);
+        let first = engine.step(Input::Received(&extended_status(0x11, 1, 0)));
+        assert_eq!(published(&first), [placement([Worn, Worn]), noise(1)]);
+        // A report that repeats the placement publishes only what it carries besides.
+        let repeated = engine.step(Input::Received(&extended_status(0x11, 1, 0)));
+        assert_eq!(published(&repeated), [noise(1)]);
+
+        let steps = [
+            (status(0x12), [Worn, Removed]),
+            (status(0x32), [InCase, Removed]),
+            (mode_update(0, 0x33, 0), [InCase, InCase]),
+            (extended_status(0x21, 0, 0), [Removed, Worn]),
+        ];
+        for (report, expected) in steps {
+            let effects = engine.step(Input::Received(&report));
+            assert!(effects.contains(&placement(expected)), "{effects:?}");
+        }
+
+        // A state the engine does not know leaves that earbud without a reading.
+        let partial = engine.step(Input::Received(&status(0x01)));
+        let expected = Effect::Publish(Section::Placement(Placement {
+            availability: Availability::Available,
+            readings: vec![PlacementReading {
+                component: Component::Right,
+                state: Worn,
+            }],
+        }));
+        assert!(partial.contains(&expected), "{partial:?}");
+    }
+
+    #[test]
+    fn a_single_worn_earbud_keeps_only_off_and_ambient_unless_the_setting_allows_more() {
+        use PlacementState::{Removed, Worn};
+
+        // With the setting off, taking one earbud out restricts two modes.
+        let mut engine = opened_with(&extended_status(0x11, 1, 0));
+        assert_eq!(
+            published(&engine.step(Input::Received(&status(0x12)))),
+            [placement([Worn, Removed]), super::noise(1, NEEDS_BOTH)]
+        );
+        // The earbuds then announce the mode they fell back to.
+        assert_eq!(
+            engine.step(Input::Received(&mode_update(2, 0x12, 0))),
+            [super::noise(2, NEEDS_BOTH)]
+        );
+        // Wearing both again lifts the restriction with the report that says so.
+        assert_eq!(
+            published(&engine.step(Input::Received(&status(0x11)))),
+            [placement([Worn, Worn]), noise(2)]
+        );
+
+        // With the setting on, a single earbud restricts nothing.
+        let mut engine = opened_with(&extended_status(0x11, 2, 1));
+        assert_eq!(
+            published(&engine.step(Input::Received(&status(0x12)))),
+            [placement([Worn, Removed])]
+        );
+        // A mode notification carries the setting too, so a change to it takes effect.
+        assert_eq!(
+            engine.step(Input::Received(&mode_update(2, 0x12, 0))),
+            [super::noise(2, NEEDS_BOTH)]
+        );
+        assert_eq!(
+            engine.step(Input::Received(&mode_update(2, 0x12, 1))),
+            [noise(2)]
+        );
+
+        // Until a report states the setting, the engine claims no restriction.
+        let mut engine = opened_with(&status(0x11));
+        engine.step(Input::Received(&test_frame(MODE_UPDATE, &[1], 0)));
+        assert_eq!(
+            published(&engine.step(Input::Received(&status(0x12)))),
+            [placement([Worn, Removed])]
+        );
+    }
+
+    #[test]
+    fn only_off_stays_available_while_no_earbud_is_worn() {
+        use PlacementState::{InCase, Removed, Worn};
+
+        for setting in [0, 1] {
+            let mut engine = opened_with(&extended_status(0x11, 1, setting));
+            engine.step(Input::Received(&status(0x12)));
+            assert_eq!(
+                engine.step(Input::Received(&extended_status(0x22, 0, setting))),
+                [
+                    battery([96, 96, 0], None),
+                    placement([Removed, Removed]),
+                    super::noise(0, NEEDS_WORN),
+                ]
+            );
+            assert_eq!(
+                published(&engine.step(Input::Received(&status(0x32)))),
+                [placement([InCase, Removed])]
+            );
+            assert_eq!(
+                engine.step(Input::Received(&mode_update(0, 0x33, setting))),
+                [placement([InCase, InCase]), super::noise(0, NEEDS_WORN)]
+            );
+            assert_eq!(
+                published(&engine.step(Input::Received(&status(0x11)))),
+                [placement([Worn, Worn]), noise(0)]
+            );
+        }
+
+        // An earbud in an unknown state says too little to restrict anything.
+        let mut engine = opened_with(&extended_status(0x22, 0, 0));
+        assert_eq!(
+            published(&engine.step(Input::Received(&status(0x02)))).last(),
+            Some(&noise(0))
+        );
+    }
+
+    #[test]
+    fn a_request_the_earbuds_turn_down_settles_on_the_mode_they_keep() {
+        let mut engine = opened_with(&extended_status(0x12, 0, 0));
+        assert_eq!(
+            engine.step(Input::SetMode {
+                request: 7,
+                option: "adaptive",
+                timeout_ms: 2_000,
+            }),
+            [Effect::Send(wire::encode(MODE_SET, &[3]))]
+        );
+        // The acknowledgement quotes the mode in effect where it would quote the target.
+        assert_eq!(
+            engine.step(Input::Received(&test_frame(ACK, &[MODE_SET, 0], 0))),
+            [
+                super::noise(0, NEEDS_BOTH),
+                Effect::Finish {
+                    request: 7,
+                    outcome: WriteOutcome::Different,
+                },
+            ]
+        );
+    }
 
     fn battery_section(effects: &[Effect]) -> &Battery {
         effects
@@ -377,6 +725,7 @@ mod tests {
                 })),
                 Effect::Send(wire::encode(DEBUG_ALL_DATA, &[])),
                 Effect::Publish(Section::Battery(expected_battery.clone())),
+                placement([PlacementState::InCase, PlacementState::InCase]),
                 Effect::Ready,
             ]
         );

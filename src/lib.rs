@@ -15,7 +15,7 @@ use std::path::PathBuf;
 #[cfg(target_os = "macos")]
 use std::time::Duration;
 
-use bluebabel_device_contract::{Availability, Component};
+use bluebabel_device_contract::{Availability, Component, PlacementState, Restriction};
 use bluebabel_ui::{
     ActiveTheme, Battery, BatteryRow, ButtonGroup, ControlSize, Segment, SegmentWidth, Space,
     Surface, Text, TextWeight, Theme,
@@ -253,10 +253,26 @@ impl DeviceView {
                         .stale(stale)
                         .level(reading.percent)
                         .charging(reading.charging == Some(true));
-                    if single_headset {
-                        battery.accessibility_label("Headset battery")
-                    } else {
-                        battery.label(label)
+                    // A kept reading says nothing about where the component is at present.
+                    let note = device
+                        .placement
+                        .readings
+                        .iter()
+                        .find(|placed| !stale && placed.component == reading.component)
+                        .and_then(|placed| placement_note(placed.state));
+                    match (single_headset, note) {
+                        (true, None) => battery.accessibility_label("Headset battery"),
+                        (true, Some(note)) => battery.label(note).accessibility_label(format!(
+                            "Headset battery, {}",
+                            note.to_lowercase()
+                        )),
+                        (false, None) => battery.label(label),
+                        (false, Some(note)) => battery
+                            .label(format!("{label} · {note}"))
+                            .accessibility_label(format!(
+                                "{label} battery, {}",
+                                note.to_lowercase()
+                            )),
                     }
                 }))
                 .into_any_element()
@@ -326,6 +342,10 @@ impl DeviceView {
             )
         };
 
+        let restriction_note = (available && !stale)
+            .then(|| restriction_note(options))
+            .flatten();
+
         let control_size = if options.len() <= 3 {
             ControlSize::Regular
         } else {
@@ -341,9 +361,7 @@ impl DeviceView {
                 .segments(options.iter().map(|option| {
                     Segment::new(option.id.clone(), option.label.clone())
                         .id(option.id.clone())
-                        .selectable(
-                            can_write && session::accepts_write(option.write, EXPERIMENTAL_WRITES),
-                        )
+                        .selectable(can_write && session::is_eligible(option, EXPERIMENTAL_WRITES))
                 }))
                 .selected(device.noise.current.clone())
                 .disabled(group_disabled);
@@ -377,6 +395,10 @@ impl DeviceView {
                     .children(trailing_mark),
             )
             .child(body)
+            .children(
+                restriction_note
+                    .map(|note| Text::label(note).id("noise-restriction").muted().wrap()),
+            )
     }
 
     fn render_firmware_footnote(&self, device: &DeviceSnapshot) -> Option<AnyElement> {
@@ -483,6 +505,32 @@ impl Render for DeviceView {
             }));
 
         root.child(body)
+    }
+}
+
+/// What to show beside a component's battery. Worn is the expected state and gets no note.
+fn placement_note(state: PlacementState) -> Option<&'static str> {
+    match state {
+        PlacementState::Worn => None,
+        PlacementState::Removed => Some("Not worn"),
+        PlacementState::InCase => Some("In case"),
+    }
+}
+
+/// Explains why some noise options cannot be chosen. The strictest condition among
+/// the options says what the user has to do.
+fn restriction_note(options: &[bluebabel_device_contract::NoiseOption]) -> Option<&'static str> {
+    let restricted = |reason| {
+        options
+            .iter()
+            .any(|option| option.restriction == Some(reason))
+    };
+    if restricted(Restriction::NeedsWorn) {
+        Some("Put them on to change modes")
+    } else if restricted(Restriction::NeedsBothWorn) {
+        Some("Wear both earbuds for all modes")
+    } else {
+        None
     }
 }
 
@@ -651,3 +699,44 @@ fn register_window_commands(cx: &mut App) {
 
 #[cfg(all(target_os = "macos", test))]
 mod window_tests;
+
+#[cfg(test)]
+mod tests {
+    use bluebabel_device_contract::{NoiseOption, PlacementState, Restriction, WriteLevel};
+
+    use super::{placement_note, restriction_note};
+
+    #[test]
+    fn only_a_component_that_is_not_worn_gets_a_placement_note() {
+        assert_eq!(placement_note(PlacementState::Worn), None);
+        assert_eq!(placement_note(PlacementState::Removed), Some("Not worn"));
+        assert_eq!(placement_note(PlacementState::InCase), Some("In case"));
+    }
+
+    #[test]
+    fn the_restriction_note_names_the_strictest_condition() {
+        let options = |restrictions: &[Option<Restriction>]| -> Vec<NoiseOption> {
+            restrictions
+                .iter()
+                .map(|restriction| NoiseOption {
+                    id: "mode".into(),
+                    label: "Mode".into(),
+                    write: WriteLevel::Verified,
+                    tag: None,
+                    restriction: *restriction,
+                })
+                .collect()
+        };
+        let both = Some(Restriction::NeedsBothWorn);
+        let worn = Some(Restriction::NeedsWorn);
+        assert_eq!(restriction_note(&options(&[None, None])), None);
+        assert_eq!(
+            restriction_note(&options(&[None, both])),
+            Some("Wear both earbuds for all modes")
+        );
+        assert_eq!(
+            restriction_note(&options(&[both, worn, None])),
+            Some("Put them on to change modes")
+        );
+    }
+}
