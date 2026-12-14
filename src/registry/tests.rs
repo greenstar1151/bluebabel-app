@@ -303,3 +303,33 @@ fn the_factory_receives_the_matched_model_and_creates_a_fresh_engine() {
     let mut second = profile.create_engine().unwrap();
     assert_eq!(second.step(Input::Opened), [Effect::Ready]);
 }
+
+#[test]
+fn an_engine_can_be_created_for_a_declared_model_without_selection() {
+    struct Idle;
+
+    impl Engine for Idle {
+        fn step(&mut self, _: Input<'_>) -> Vec<Effect> {
+            Vec::new()
+        }
+    }
+
+    let registry = Registry::new(&[Registration {
+        manifest: EXAMPLE,
+        create_engine: |model| (model != "family").then(|| Box::new(Idle) as Box<dyn Engine>),
+    }]);
+    assert!(registry.create_engine("example-audio", "series").is_some());
+    // The factory decides for a declared model. It is not asked about any other.
+    assert!(registry.create_engine("example-audio", "family").is_none());
+    assert!(
+        registry
+            .create_engine("example-audio", "portable")
+            .is_none()
+    );
+    assert!(registry.create_engine("other-audio", "series").is_none());
+
+    let Selection::Matched(profile) = registry.select(&device(Some(STUDIO_PNP))) else {
+        panic!("expected a match for the specific profile");
+    };
+    assert_eq!(profile.plugin_version(), "1.2.0");
+}

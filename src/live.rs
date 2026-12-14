@@ -2,9 +2,10 @@ use std::collections::HashMap;
 use std::fmt;
 use std::io;
 use std::num::NonZeroU32;
+use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
-use bluebabel_device_contract::{CloseReason, EndReason};
+use bluebabel_device_contract::{CloseReason, EndReason, Engine};
 use bluebabel_macos_rfcomm::{
     Channel, ChannelEvent, Discovery, DiscoverySource, PairedDevice, ServiceDiscovery,
 };
@@ -12,6 +13,7 @@ use bluebabel_macos_rfcomm::{
 use crate::DeviceSnapshot;
 use crate::registry::{DiscoveredDevice, MatchedPlugin, Pnp, PnpSource, Registry, Selection};
 use crate::session::{ModeRequest, RequestError, RequestOutcome, Session, Wakeup};
+use crate::trace;
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const MODE_TIMEOUT_MS: NonZeroU32 = NonZeroU32::new(2_000).unwrap();
@@ -106,6 +108,7 @@ enum State {
 
 pub struct Live {
     registry: Registry,
+    trace_directory: Option<PathBuf>,
     state: State,
     device: Option<PairedDevice>,
     stale_snapshots: HashMap<String, DeviceSnapshot>,
@@ -120,6 +123,7 @@ impl Live {
     pub fn new(registry: Registry) -> Self {
         Self {
             registry,
+            trace_directory: None,
             state: State::Idle,
             device: None,
             stale_snapshots: HashMap::new(),
@@ -129,6 +133,12 @@ impl Live {
             wait_sequence: 0,
             scheduled: None,
         }
+    }
+
+    /// Writes a trace of every later session to a new file in this directory.
+    /// A session whose trace file cannot be created does not start.
+    pub fn record_traces(&mut self, directory: PathBuf) {
+        self.trace_directory = Some(directory);
     }
 
     pub fn phase(&self) -> Phase {
@@ -405,22 +415,50 @@ impl Live {
         };
         // The registry is immutable throughout the connection, so re-running the
         // same discovery selection identifies the same profile after open.
-        match select_profile(&self.registry, &facts, source) {
-            Ok(profile) => match profile.create_engine() {
-                Some(engine) => {
-                    self.state = State::Connected {
-                        session: Box::new(Session::open(engine)),
-                        channel,
-                    };
+        let profile = match select_profile(&self.registry, &facts, source) {
+            Ok(profile) => profile,
+            Err(outcome) => {
+                self.terminate(outcome);
+                return;
+            }
+        };
+        let Some(engine) = profile.create_engine() else {
+            let message = format!(
+                "Plugin {} has no engine for {}",
+                profile.plugin_id(),
+                profile.model_id(),
+            );
+            self.terminate(ConnectionOutcome::Failed(message));
+            return;
+        };
+        let engine = match &self.trace_directory {
+            Some(directory) => {
+                let header = trace::Header::new(
+                    &profile,
+                    trace::Discovery {
+                        source: match source {
+                            DiscoverySource::Fresh => trace::FactSource::Fresh,
+                            DiscoverySource::CachedAfterTimeout => trace::FactSource::Retained,
+                        },
+                        services: facts.services,
+                        pnp: facts.pnp,
+                    },
+                );
+                match record(directory, engine, &header) {
+                    Ok(engine) => engine,
+                    Err(error) => {
+                        let message = format!("Couldn’t create the session trace: {error}");
+                        self.terminate(ConnectionOutcome::Failed(message));
+                        return;
+                    }
                 }
-                None => self.terminate(ConnectionOutcome::Failed(format!(
-                    "Plugin {} has no engine for {}",
-                    profile.plugin_id(),
-                    profile.model_id(),
-                ))),
-            },
-            Err(outcome) => self.terminate(outcome),
-        }
+            }
+            None => engine,
+        };
+        self.state = State::Connected {
+            session: Box::new(Session::open(engine)),
+            channel,
+        };
     }
 
     fn flush(&mut self) {
@@ -493,6 +531,15 @@ impl Live {
         let history = self.stale_snapshots.entry(address).or_default();
         session.merge_publications(history);
     }
+}
+
+fn record(
+    directory: &Path,
+    engine: Box<dyn Engine>,
+    header: &trace::Header,
+) -> io::Result<Box<dyn Engine>> {
+    let file = trace::create_file(directory, header)?;
+    Ok(Box::new(trace::Recorder::start(engine, file, header)?))
 }
 
 fn select_channel(

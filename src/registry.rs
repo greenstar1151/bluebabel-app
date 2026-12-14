@@ -5,7 +5,7 @@ use std::sync::LazyLock;
 
 use bluebabel_device_contract::Engine;
 use regex::Regex;
-use serde::{Deserialize, Deserializer, de};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use uuid::Uuid;
 
 type EngineFactory = fn(&str) -> Option<Box<dyn Engine>>;
@@ -25,7 +25,7 @@ pub struct DiscoveredDevice {
 }
 
 /// The PnP ID a device publishes in its Device ID service record.
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(deny_unknown_fields)]
 pub struct Pnp {
     pub source: PnpSource,
@@ -50,7 +50,7 @@ impl PnpPredicate {
     }
 }
 
-#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq)]
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum PnpSource {
     Usb,
@@ -68,6 +68,7 @@ pub enum Selection<'a> {
 #[derive(Debug)]
 pub struct MatchedPlugin<'a> {
     plugin_id: &'a str,
+    plugin_version: &'a str,
     model_id: &'a str,
     service_uuid: Uuid,
     create_engine: EngineFactory,
@@ -76,6 +77,10 @@ pub struct MatchedPlugin<'a> {
 impl<'a> MatchedPlugin<'a> {
     pub fn plugin_id(&self) -> &'a str {
         self.plugin_id
+    }
+
+    pub fn plugin_version(&self) -> &'a str {
+        self.plugin_version
     }
 
     pub fn model_id(&self) -> &'a str {
@@ -126,6 +131,7 @@ impl Registry {
             plugins.insert(
                 manifest.id,
                 RegisteredPlugin {
+                    version: manifest.version,
                     models: manifest.models,
                     create_engine: registration.create_engine,
                 },
@@ -154,6 +160,18 @@ impl Registry {
         self.select_profile(device, true)
     }
 
+    /// Creates an engine for a model a registered plugin declares, without selection.
+    /// Replaying a recorded session starts from the model ID the recording names.
+    pub fn create_engine(&self, plugin_id: &str, model_id: &str) -> Option<Box<dyn Engine>> {
+        let plugin = self.plugins.get(plugin_id)?;
+        plugin
+            .models
+            .iter()
+            .any(|model| model.id == model_id)
+            .then(|| (plugin.create_engine)(model_id))
+            .flatten()
+    }
+
     fn select_profile(&self, device: &DiscoveredDevice, require_pnp: bool) -> Selection<'_> {
         let mut selection = Selection::NoMatch;
         let mut best_rank = None;
@@ -175,6 +193,7 @@ impl Registry {
                     best_rank = Some(rank);
                     selection = Selection::Matched(MatchedPlugin {
                         plugin_id,
+                        plugin_version: &plugin.version,
                         model_id: &model.id,
                         service_uuid: model.service_uuid,
                         create_engine: plugin.create_engine,
@@ -189,6 +208,7 @@ impl Registry {
 }
 
 struct RegisteredPlugin {
+    version: String,
     models: Vec<Model>,
     create_engine: EngineFactory,
 }
