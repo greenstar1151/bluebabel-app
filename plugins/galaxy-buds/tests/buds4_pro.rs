@@ -1,6 +1,6 @@
 use bluebabel_device_contract::{
     Availability, Battery, BatteryReading, Component, Effect, Engine, Identity, Input, NoiseTag,
-    Section, WriteLevel, WriteOutcome,
+    PlacementReading, PlacementState, Section, WriteLevel, WriteOutcome,
 };
 use bluebabel_galaxy_buds::create_engine;
 
@@ -125,10 +125,12 @@ fn mode_write_after_recorded_status_sends_expected_bytes_and_confirms() {
         [Effect::Send(decode_hex("fd04007800f081dd"))]
     );
 
-    // Real 0x77 mode update frame reporting Off (0x00).
+    // Real 0x77 mode update frame reporting Off (0x00) with both earbuds worn (0x11).
+    // The sanitized status carries no placement, so this frame is the first to state it.
     let update = decode_hex("fd0a0077001101000d0d014da6dd");
     let effects = engine.step(Input::Received(&update));
     let [
+        Effect::Publish(Section::Placement(placement)),
         Effect::Publish(Section::Noise(noise)),
         Effect::Finish {
             request: 7,
@@ -136,9 +138,22 @@ fn mode_write_after_recorded_status_sends_expected_bytes_and_confirms() {
         },
     ] = effects.as_slice()
     else {
-        panic!("expected noise publication and confirmation, got {effects:?}");
+        panic!("expected placement, noise and confirmation, got {effects:?}");
     };
+    assert_eq!(
+        placement.readings,
+        [Component::Left, Component::Right].map(|component| PlacementReading {
+            component,
+            state: PlacementState::Worn,
+        })
+    );
     assert_eq!(noise.current.as_deref(), Some("off"));
+    assert!(
+        noise
+            .options
+            .iter()
+            .all(|option| option.restriction.is_none())
+    );
 
     assert_eq!(
         engine.step(Input::SetMode {
