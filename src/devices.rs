@@ -81,14 +81,17 @@ impl Devices {
         self.schedule(cx);
     }
 
-    /// Stops a connection attempt. An established session stays open.
-    pub(crate) fn cancel_connecting(&mut self, cx: &mut Context<Self>) {
-        if matches!(
+    /// Stops a connection attempt and says whether there was one. An established
+    /// session stays open.
+    pub(crate) fn cancel_connecting(&mut self, cx: &mut Context<Self>) -> bool {
+        let connecting = matches!(
             self.live.phase(),
             Phase::Discovering | Phase::Opening | Phase::Initializing
-        ) {
+        );
+        if connecting {
             self.disconnect(cx);
         }
+        connecting
     }
 
     pub(crate) fn set_mode(

@@ -27,7 +27,9 @@ python3 scripts/bundle-macos.py
 open target/BlueBabel.app
 ```
 
-Choose a headset from the paired-device list and click **Connect**. BlueBabel checks for a compatible device plugin when you connect. Battery levels and listening mode reflect what the headset reports. While a mode change is pending, BlueBabel keeps showing the last reported mode and then shows the request’s outcome.
+BlueBabel opens its window and adds an icon to the menu bar. Click the icon for a popover that shows one headset’s connection, battery and noise control, with your other audio devices listed below it. Closing the window leaves BlueBabel running in the menu bar, and the Dock shows it only while the window is open. To quit, click **Quit** in the popover or press ⌘Q in the window.
+
+Choose a headset from the paired-device list and click **Connect**. BlueBabel connects to a headset only when you ask, and keeps that connection open with the window and the popover closed until you disconnect or quit. It checks for a compatible device plugin when you connect. Battery levels and listening mode reflect what the headset reports. While a mode change is pending, BlueBabel keeps showing the last reported mode and then shows the request’s outcome.
 
 ## Record a session
 
