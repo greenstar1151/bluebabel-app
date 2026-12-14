@@ -91,6 +91,7 @@ mod tests {
         let generation = session.generation();
         let timeout = NonZeroU32::new(2000).unwrap();
         assert!(!session.is_ready());
+        assert!(session.next_wakeup().is_some());
         assert!(session.published_snapshot().is_none());
         assert_eq!(
             session.set_mode("cancelling", timeout).unwrap_err(),
@@ -111,6 +112,7 @@ mod tests {
             session.receive(generation, &frame);
         }
         assert!(session.is_ready());
+        assert!(session.next_wakeup().is_none());
         assert!(session.published_snapshot().is_some());
         while session.write_to(generation, &mut outgoing).unwrap() != 0 {}
         outgoing.clear();

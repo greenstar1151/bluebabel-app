@@ -11,6 +11,8 @@ const EXTENDED_STATUS: u8 = 0x61;
 const MODE_UPDATE: u8 = 0x77;
 const MODE_SET: u8 = 0x78;
 
+const HANDSHAKE: &str = "galaxy.handshake";
+const HANDSHAKE_MS: u32 = 5_000;
 const ORPHAN_DRAIN: &str = "galaxy.orphan-drain";
 const ORPHAN_DRAIN_MS: u32 = 2_000;
 
@@ -20,6 +22,14 @@ const MODES: [(&str, &str, NoiseTag); 4] = [
     ("ambient", "Ambient sound", NoiseTag::Ambient),
     ("adaptive", "Adaptive", NoiseTag::Adaptive),
 ];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Phase {
+    Idle,
+    Handshaking,
+    Ready,
+    Ended,
+}
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct PendingWrite {
@@ -32,7 +42,7 @@ pub(crate) struct GalaxyBuds {
     model_name: &'static str,
     firmware: Option<String>,
     decoder: Decoder,
-    ready: bool,
+    phase: Phase,
     observed_mode: Option<u8>,
     pending: Option<PendingWrite>,
     orphaned_target: Option<u8>,
@@ -44,7 +54,7 @@ impl GalaxyBuds {
             model_name,
             firmware: None,
             decoder: Decoder::default(),
-            ready: false,
+            phase: Phase::Idle,
             observed_mode: None,
             pending: None,
             orphaned_target: None,
@@ -59,9 +69,10 @@ impl GalaxyBuds {
     }
 
     fn mark_observed(&mut self, became_ready: &mut bool, effects: &mut Vec<Effect>) {
-        if !self.ready {
-            self.ready = true;
+        if self.phase == Phase::Handshaking {
+            self.phase = Phase::Ready;
             *became_ready = true;
+            effects.push(Effect::Cancel(HANDSHAKE.into()));
             effects.push(Effect::Publish(Section::Identity(self.identity())));
             effects.push(Effect::Send(wire::encode(DEBUG_ALL_DATA, &[])));
         }
@@ -150,7 +161,7 @@ impl GalaxyBuds {
                         && self.firmware.as_deref() != Some(firmware.as_str())
                     {
                         self.firmware = Some(firmware);
-                        if self.ready {
+                        if self.phase == Phase::Ready {
                             effects.push(Effect::Publish(Section::Identity(self.identity())));
                         }
                     }
@@ -171,7 +182,7 @@ impl GalaxyBuds {
                 outcome: WriteOutcome::Unavailable,
             }];
         };
-        if !self.ready || self.observed_mode.is_none() || self.pending.is_some() {
+        if self.phase != Phase::Ready || self.observed_mode.is_none() || self.pending.is_some() {
             return vec![Effect::Finish {
                 request,
                 outcome: WriteOutcome::Unavailable,
@@ -200,22 +211,39 @@ impl GalaxyBuds {
 impl Engine for GalaxyBuds {
     fn step(&mut self, input: Input<'_>) -> Vec<Effect> {
         match input {
+            Input::Closed(_) => {
+                self.phase = Phase::Ended;
+                self.pending = None;
+                self.orphaned_target = None;
+                Vec::new()
+            }
+            Input::Opened if self.phase == Phase::Idle => {
+                self.phase = Phase::Handshaking;
+                vec![Effect::Arm {
+                    key: HANDSHAKE.into(),
+                    delay_ms: HANDSHAKE_MS,
+                }]
+            }
+            _ if matches!(self.phase, Phase::Idle | Phase::Ended) => Vec::new(),
             Input::Opened => Vec::new(),
             Input::Received(bytes) => self.receive(bytes),
             Input::SetMode {
                 request, option, ..
             } => self.set_mode(request, option),
             Input::Expired(request) => self.expire(request),
+            Input::TimerFired(HANDSHAKE) => {
+                if self.phase == Phase::Handshaking {
+                    self.phase = Phase::Ended;
+                    vec![Effect::End]
+                } else {
+                    Vec::new()
+                }
+            }
             Input::TimerFired(ORPHAN_DRAIN) => {
                 self.orphaned_target = None;
                 Vec::new()
             }
             Input::TimerFired(_) => Vec::new(),
-            Input::Closed(_) => {
-                self.pending = None;
-                self.orphaned_target = None;
-                Vec::new()
-            }
         }
     }
 }
@@ -297,7 +325,13 @@ mod tests {
     fn opens_passively_and_waits_for_valid_device_observations() {
         assert!(create_engine("other").is_none());
         let mut engine = create_engine("buds4-pro").unwrap();
-        assert!(engine.step(Input::Opened).is_empty());
+        assert_eq!(
+            engine.step(Input::Opened),
+            [Effect::Arm {
+                key: HANDSHAKE.into(),
+                delay_ms: HANDSHAKE_MS,
+            }]
+        );
         assert!(engine.step(Input::TimerFired("quiet")).is_empty());
         for (id, payload_len) in [
             (ACK, 1),
@@ -335,6 +369,7 @@ mod tests {
         assert_eq!(
             engine.step(Input::Received(&bytes)),
             [
+                Effect::Cancel(HANDSHAKE.into()),
                 Effect::Publish(Section::Identity(Identity {
                     model_name: Some("Galaxy Buds4 Pro".into()),
                     firmware: None,
@@ -347,6 +382,69 @@ mod tests {
         assert_eq!(
             engine.step(Input::Received(&bytes)),
             [Effect::Publish(Section::Battery(expected_battery))]
+        );
+    }
+
+    #[test]
+    fn silent_device_ends_session_when_handshake_timer_fires() {
+        let mut silent = create_engine("buds4-pro").unwrap();
+        assert_eq!(
+            silent.step(Input::Opened),
+            [Effect::Arm {
+                key: HANDSHAKE.into(),
+                delay_ms: HANDSHAKE_MS,
+            }]
+        );
+        assert_eq!(silent.step(Input::TimerFired(HANDSHAKE)), [Effect::End]);
+        assert!(silent.step(Input::TimerFired(HANDSHAKE)).is_empty());
+        assert!(
+            silent
+                .step(Input::Received(&test_frame(MODE_UPDATE, &[1], 0)))
+                .is_empty()
+        );
+
+        let mut noisy = create_engine("buds4-pro").unwrap();
+        noisy.step(Input::Opened);
+        assert!(
+            noisy
+                .step(Input::Received(&test_frame(STATUS, &[0; 7], 0)))
+                .is_empty()
+        );
+        assert!(
+            noisy
+                .step(Input::Received(&test_frame(0xff, &[1, 2, 3], 0)))
+                .is_empty()
+        );
+        assert_eq!(noisy.step(Input::TimerFired(HANDSHAKE)), [Effect::End]);
+    }
+
+    #[test]
+    fn handshake_timer_callback_after_readiness_is_ignored() {
+        let mut engine = create_engine("buds4-pro").unwrap();
+        assert_eq!(
+            engine.step(Input::Opened),
+            [Effect::Arm {
+                key: HANDSHAKE.into(),
+                delay_ms: HANDSHAKE_MS,
+            }]
+        );
+        assert_eq!(
+            engine.step(Input::Received(&test_frame(MODE_UPDATE, &[1], 0))),
+            [
+                Effect::Cancel(HANDSHAKE.into()),
+                Effect::Publish(Section::Identity(Identity {
+                    model_name: Some("Galaxy Buds4 Pro".into()),
+                    firmware: None,
+                })),
+                Effect::Send(wire::encode(DEBUG_ALL_DATA, &[])),
+                noise(1),
+                Effect::Ready,
+            ]
+        );
+        assert!(engine.step(Input::TimerFired(HANDSHAKE)).is_empty());
+        assert_eq!(
+            engine.step(Input::Received(&test_frame(MODE_UPDATE, &[2], 0))),
+            [noise(2)]
         );
     }
 
