@@ -341,9 +341,7 @@ impl DeviceView {
                 .segments(options.iter().map(|option| {
                     Segment::new(option.id.clone(), option.label.clone())
                         .id(option.id.clone())
-                        .selectable(
-                            can_write && session::accepts_write(option.write, EXPERIMENTAL_WRITES),
-                        )
+                        .selectable(can_write && session::is_eligible(option, EXPERIMENTAL_WRITES))
                 }))
                 .selected(device.noise.current.clone())
                 .disabled(group_disabled);

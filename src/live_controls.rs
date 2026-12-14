@@ -14,7 +14,7 @@ use gpui_kit::*;
 
 use crate::icons::{Icon, status_mark};
 use crate::live::{ConnectionOutcome, Phase};
-use crate::session::{RequestError, RequestOutcome, accepts_write};
+use crate::session::{RequestError, RequestOutcome, is_eligible};
 use crate::{DeviceSnapshot, DeviceView};
 
 impl DeviceView {
@@ -793,7 +793,7 @@ impl DeviceView {
             .noise
             .options
             .iter()
-            .any(|option| accepts_write(option.write, crate::EXPERIMENTAL_WRITES));
+            .any(|option| is_eligible(option, crate::EXPERIMENTAL_WRITES));
         let pending = live.pending_label_for(address);
         let can_write = ready && available && has_selectable && pending.is_none();
         let group_disabled = pending.is_some() || !ready;

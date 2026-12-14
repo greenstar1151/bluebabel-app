@@ -297,6 +297,7 @@ fn noise(mode: u8) -> Effect {
             // Device evidence for the registered model covers all four modes.
             write: WriteLevel::Verified,
             tag: Some(tag),
+            restriction: None,
         })
         .collect();
     Effect::Publish(Section::Noise(Noise {

@@ -765,6 +765,7 @@ service_uuid = "234d4b93-033e-4d3c-a8d9-cfc629f688e1"
                 label: "Quiet".into(),
                 write: WriteLevel::Verified,
                 tag: None,
+                restriction: None,
             }],
             current: Some("quiet".into()),
         };

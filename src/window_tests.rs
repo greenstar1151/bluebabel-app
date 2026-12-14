@@ -107,16 +107,19 @@ fn preview_window_renders_battery_and_noise_control_group(cx: &mut TestAppContex
                     label: "Off".into(),
                     write: WriteLevel::None,
                     tag: Some(NoiseTag::Off),
+                    restriction: None,
                 },
                 NoiseOption {
                     id: "cancelling".into(),
                     label: "Noise cancelling".into(),
                     write: WriteLevel::None,
                     tag: Some(NoiseTag::Cancelling),
+                    restriction: None,
                 },
             ],
             current: Some("cancelling".into()),
         },
+        placement: Default::default(),
     };
 
     let (handle, _) = cx.update(|cx| {
