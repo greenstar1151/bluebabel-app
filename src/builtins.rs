@@ -137,6 +137,86 @@ mod tests {
     }
 
     #[test]
+    fn a_traced_galaxy_session_replays_with_identical_effects() {
+        use std::sync::{Arc, Mutex};
+
+        use bluebabel_app::trace::{Discovery, FactSource, Header, Recorder, Trace, TraceError};
+
+        #[derive(Clone, Default)]
+        struct Sink(Arc<Mutex<Vec<u8>>>);
+
+        impl std::io::Write for Sink {
+            fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+                self.0.lock().unwrap().write(bytes)
+            }
+
+            fn flush(&mut self) -> std::io::Result<()> {
+                Ok(())
+            }
+        }
+
+        let registry = Registry::new(PLUGINS);
+        let device: bluebabel_app::registry::DiscoveredDevice =
+            toml::from_str(BUDS4_PRO.discovery).unwrap();
+        let Selection::Matched(profile) = registry.select(&device) else {
+            panic!("expected the Galaxy recording to match");
+        };
+        let header = Header::new(
+            &profile,
+            Discovery {
+                source: FactSource::Fresh,
+                services: device.services.clone(),
+                pnp: device.pnp,
+            },
+        );
+        let sink = Sink::default();
+        let engine = Recorder::start(profile.create_engine().unwrap(), sink.clone(), &header);
+        let mut session = Session::open(Box::new(engine.unwrap()));
+        let generation = session.generation();
+        for line in BUDS4_PRO
+            .frames
+            .lines()
+            .map(str::trim)
+            .filter(|line| !line.is_empty() && !line.starts_with('#'))
+        {
+            session.receive(generation, &hex::decode(line).unwrap());
+        }
+        let request = session
+            .set_mode("off", NonZeroU32::new(2000).unwrap())
+            .unwrap();
+        session.receive(
+            generation,
+            &hex::decode("fd0a0077001101000d0d014da6dd").unwrap(),
+        );
+        assert_eq!(
+            request.result.try_recv(),
+            Ok(RequestOutcome::Engine(
+                bluebabel_device_contract::WriteOutcome::Confirmed
+            ))
+        );
+        session.close(generation, CloseReason::Disconnected);
+
+        let text = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
+        let trace = Trace::parse(&text).unwrap();
+        assert_eq!(trace.header.plugin.id, "galaxy-buds");
+        assert_eq!(trace.header.model, "buds4-pro");
+        assert!(text.contains(r#""input":{"type":"set_mode","#));
+        assert!(text.contains(r#"{"type":"send","bytes":"fd04007800f081dd"}"#));
+        assert!(text.ends_with(
+            "\"input\":{\"type\":\"closed\",\"reason\":\"disconnected\"},\"effects\":[]}\n"
+        ));
+        trace.replay(&registry).unwrap();
+
+        // An engine that would now answer the request differently no longer matches.
+        let changed = text.replace(r#""outcome":"confirmed""#, r#""outcome":"different""#);
+        assert_ne!(changed, text);
+        assert!(matches!(
+            Trace::parse(&changed).unwrap().replay(&registry),
+            Err(TraceError::Diverged { .. })
+        ));
+    }
+
+    #[test]
     fn galaxy_profile_requires_its_service_and_typed_device_id() {
         use bluebabel_app::registry::{DiscoveredDevice, Pnp, PnpSource};
         let registry = Registry::new(PLUGINS);

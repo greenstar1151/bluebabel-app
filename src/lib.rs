@@ -6,9 +6,12 @@ mod live_controls;
 pub mod registry;
 pub mod session;
 mod snapshot;
+pub mod trace;
 
 use std::error::Error;
+use std::ffi::OsString;
 use std::io::{self, Write};
+use std::path::PathBuf;
 #[cfg(target_os = "macos")]
 use std::time::Duration;
 
@@ -483,8 +486,41 @@ impl Render for DeviceView {
     }
 }
 
+/// Choices made on the command line when the app starts.
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Options {
+    /// Where each live session writes its [trace](trace).
+    pub trace_directory: Option<PathBuf>,
+}
+
+impl Options {
+    /// Reads the arguments that follow the program name. Platforms add arguments of
+    /// their own when they launch an app, so unrecognized ones are skipped.
+    pub fn from_args(args: impl IntoIterator<Item = OsString>) -> Result<Self, String> {
+        let mut options = Self::default();
+        let mut args = args.into_iter();
+        while let Some(arg) = args.next() {
+            if arg == "--trace-sessions" {
+                // An app opened through the desktop starts in a directory the user did
+                // not choose, so a relative path would not name a predictable place.
+                let directory = args
+                    .next()
+                    .map(PathBuf::from)
+                    .filter(|path| path.is_absolute())
+                    .ok_or("--trace-sessions needs the absolute path of a directory")?;
+                options.trace_directory = Some(directory);
+            }
+        }
+        Ok(options)
+    }
+}
+
 /// Opens the device window. The standalone executable previews a recorded session.
-pub fn run(plugins: &[Registration], recording: Recording<'_>) -> Result<(), Box<dyn Error>> {
+pub fn run(
+    plugins: &[Registration],
+    recording: Recording<'_>,
+    options: Options,
+) -> Result<(), Box<dyn Error>> {
     let registry = Registry::new(plugins);
     {
         // A closed or missing standard error stream must not stop startup.
@@ -499,6 +535,21 @@ pub fn run(plugins: &[Registration], recording: Recording<'_>) -> Result<(), Box
         .is_some_and(|id| id.to_string() == "dev.bluebabel.app");
     #[cfg(not(target_os = "macos"))]
     let bundled = false;
+    if let Some(directory) = &options.trace_directory {
+        if !bundled {
+            return Err(
+                "--trace-sessions records live connections, which need the macOS app bundle".into(),
+            );
+        }
+        std::fs::create_dir_all(directory).map_err(|error| {
+            format!(
+                "cannot create the trace directory {}: {error}",
+                directory.display()
+            )
+        })?;
+    }
+    #[cfg(target_os = "macos")]
+    let trace_directory = options.trace_directory;
     let recording = (!bundled)
         .then(|| recording.replay(&registry))
         .transpose()?;
@@ -547,7 +598,13 @@ pub fn run(plugins: &[Registration], recording: Recording<'_>) -> Result<(), Box
                     let mut view = DeviceView::new(
                         recording,
                         #[cfg(target_os = "macos")]
-                        bundled.then(|| live::Live::new(registry)),
+                        bundled.then(|| {
+                            let mut live = live::Live::new(registry);
+                            if let Some(directory) = trace_directory {
+                                live.record_traces(directory);
+                            }
+                            live
+                        }),
                         #[cfg(target_os = "macos")]
                         authorization,
                         window,
