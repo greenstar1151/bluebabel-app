@@ -157,6 +157,74 @@ fn preview_window_renders_battery_and_noise_control_group(cx: &mut TestAppContex
     .unwrap();
 }
 
+#[gpui_kit::test]
+fn a_battery_readout_says_where_its_component_is_unless_it_is_worn(cx: &mut TestAppContext) {
+    use bluebabel_device_contract::{
+        Availability, Battery, BatteryReading, Component, Placement, PlacementReading,
+        PlacementState,
+    };
+
+    use super::DeviceSnapshot;
+
+    let snapshot = DeviceSnapshot {
+        battery: Battery {
+            availability: Availability::Available,
+            readings: [Component::Left, Component::Right, Component::Case]
+                .map(|component| BatteryReading {
+                    component,
+                    percent: Some(80),
+                    charging: None,
+                })
+                .into(),
+        },
+        placement: Placement {
+            availability: Availability::Available,
+            readings: vec![
+                PlacementReading {
+                    component: Component::Left,
+                    state: PlacementState::Worn,
+                },
+                PlacementReading {
+                    component: Component::Right,
+                    state: PlacementState::InCase,
+                },
+            ],
+        },
+        ..Default::default()
+    };
+    let (handle, _) = cx.update(|cx| {
+        gpui_kit::init(cx);
+        bluebabel_ui::init(cx.window_appearance(), cx);
+        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| {
+                DeviceView::new(
+                    Some(snapshot),
+                    None,
+                    BluetoothAuthorization::NotDetermined,
+                    window,
+                    cx,
+                )
+            })
+        })
+        .unwrap()
+    });
+    cx.update_window(handle, |_, window, cx| {
+        window.draw(cx).clear(cx);
+        let snapshots = gpui_base::test_support::snapshots(window);
+        let mut names: Vec<_> = snapshots
+            .iter()
+            .filter_map(|node| node.label())
+            .filter(|label| label.contains("battery"))
+            .collect();
+        names.sort_unstable();
+        assert_eq!(
+            names,
+            ["Case battery", "Left battery", "Right battery, in case"]
+        );
+    })
+    .unwrap();
+}
+
 fn press_key(cx: &mut TestAppContext, handle: AnyWindowHandle, key: &str) {
     let keystroke = cx.update(|cx| Keystroke::parse_with_os(key, cx.platform_info().os).unwrap());
     let mut visual = VisualTestContext::from_window(handle, cx);
