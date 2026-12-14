@@ -34,7 +34,17 @@ fn recorded_extended_status_reports_readings_and_becomes_ready_across_chunk_size
 
     for chunk_size in [1, 2, 3, 7, stream.len()] {
         let mut engine = create_engine("buds4-pro").unwrap();
-        assert!(engine.step(Input::Opened).is_empty());
+        let opened = engine.step(Input::Opened);
+        let [
+            Effect::Arm {
+                key: handshake_timer,
+                delay_ms,
+            },
+        ] = opened.as_slice()
+        else {
+            panic!("expected a single handshake timer on open, got {opened:?}");
+        };
+        assert!(*delay_ms > 0);
 
         let mut effects = Vec::new();
         for chunk in stream.chunks(chunk_size) {
@@ -42,6 +52,7 @@ fn recorded_extended_status_reports_readings_and_becomes_ready_across_chunk_size
         }
 
         let [
+            Effect::Cancel(cancelled_timer),
             Effect::Publish(Section::Identity(identity)),
             Effect::Send(debug_query),
             Effect::Publish(Section::Battery(battery)),
@@ -51,6 +62,7 @@ fn recorded_extended_status_reports_readings_and_becomes_ready_across_chunk_size
         else {
             panic!("unexpected effects for chunk size {chunk_size}: {effects:?}");
         };
+        assert_eq!(cancelled_timer, handshake_timer);
 
         assert_eq!(
             identity,
