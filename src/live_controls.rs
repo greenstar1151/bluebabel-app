@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::process::Command;
 
 use bluebabel_device_contract::{Availability, CloseReason, WriteOutcome};
-use bluebabel_macos_rfcomm::PairedDevice;
+use bluebabel_rfcomm::PairedDevice;
 use bluebabel_ui::{
     ActiveTheme, Button, ButtonVariant, ControlSize, IndicatorSize, LoadingIndicator, Radius,
     Snackbar, Space, Surface, Text, TextWeight, Tooltip,

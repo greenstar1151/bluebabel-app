@@ -657,7 +657,7 @@ dependencies = [
  "async-channel",
  "bluebabel-device-contract",
  "bluebabel-galaxy-buds",
- "bluebabel-macos-rfcomm",
+ "bluebabel-rfcomm",
  "bluebabel-sony-mdr-v2",
  "bluebabel-ui",
  "futures-lite",
@@ -687,7 +687,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "bluebabel-macos-rfcomm"
+name = "bluebabel-rfcomm"
 version = "0.1.0"
 dependencies = [
  "async-channel",

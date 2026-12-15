@@ -7,7 +7,7 @@
 
 use std::time::{Duration, Instant};
 
-use bluebabel_macos_rfcomm::BluetoothAuthorization;
+use bluebabel_rfcomm::BluetoothAuthorization;
 use gpui_kit::*;
 use objc2::MainThreadMarker;
 
@@ -180,7 +180,7 @@ mod tests {
     use gpui_kit::{point, px, size};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
 
-    use bluebabel_macos_rfcomm::BluetoothAuthorization;
+    use bluebabel_rfcomm::BluetoothAuthorization;
 
     use super::{Anchor, max_popover_height, opens_window_at_launch, popover_bounds};
 

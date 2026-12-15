@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
 use bluebabel_device_contract::{CloseReason, EndReason, Engine};
-use bluebabel_macos_rfcomm::{
+use bluebabel_rfcomm::{
     Channel, ChannelEvent, Discovery, DiscoverySource, PairedDevice, ServiceDiscovery,
 };
 
@@ -348,7 +348,7 @@ impl Live {
                     return;
                 }
                 Ok(Some(ChannelEvent::Closed(status))) => {
-                    let error = bluebabel_macos_rfcomm::Error::Platform(status);
+                    let error = bluebabel_rfcomm::Error::Platform(status);
                     self.terminate(ConnectionOutcome::Failed(error.to_string()));
                     return;
                 }

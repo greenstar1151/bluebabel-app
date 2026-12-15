@@ -5,7 +5,7 @@
 //! space and small labels instead of surfaces of their own, which a panel of this width
 //! has no room for.
 
-use bluebabel_macos_rfcomm::PairedDevice;
+use bluebabel_rfcomm::PairedDevice;
 use bluebabel_ui::{
     ActiveTheme, Button, ButtonVariant, ControlSize, Space, Surface, Text, TextWeight,
 };
