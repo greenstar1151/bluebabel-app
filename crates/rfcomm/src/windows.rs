@@ -477,8 +477,9 @@ impl Drop for Channel {
             // Disconnects, and fails every read or write that starts from here on.
             shutdown(socket, SD_BOTH);
             // Ends the call a thread is already waiting in, which a shutdown leaves
-            // waiting. That includes a connection still being made, whose thread also
-            // stops at the `closing` flag if the connection completes first.
+            // waiting. That includes a connection being made. A thread that has read
+            // the `closing` flag and not yet entered the call is not reached: its
+            // connection runs to its end, and the thread stops at the flag after it.
             CancelIoEx(socket as HANDLE, ptr::null());
         }
     }
@@ -487,6 +488,11 @@ impl Drop for Channel {
 fn read(reporter: &Reporter, connect: impl FnOnce(SOCKET) -> Result<(), i32>) {
     let shared = &reporter.shared;
     let socket = shared.socket.0;
+    // A channel dropped before this thread came this far has nothing to cancel, so the
+    // connection is not started for it.
+    if shared.closing.load(Ordering::Acquire) {
+        return;
+    }
     if let Err(code) = connect(socket) {
         reporter.report(ChannelEvent::Closed(code));
         return;
@@ -650,6 +656,31 @@ mod tests {
         drop(channel);
         let mut byte = [0];
         assert_eq!(far.read(&mut byte).unwrap(), 0);
+    }
+
+    #[test]
+    fn a_channel_dropped_before_its_thread_connects_starts_no_connection() {
+        winsock().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let near = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let (send, events) = mpsc::channel();
+        let (signal, activity) = async_channel::bounded(1);
+        let reporter = Reporter {
+            shared: Arc::new(Shared {
+                socket: Socket(near.into_raw_socket() as SOCKET),
+                closing: AtomicBool::new(true),
+                output: Mutex::new(OutputState::Idle),
+            }),
+            events: send,
+            activity: signal,
+        };
+        let mut connected = false;
+        read(&reporter, |_| {
+            connected = true;
+            Ok(())
+        });
+        assert!(!connected);
+        assert!(events.try_recv().is_err() && activity.try_recv().is_err());
     }
 
     fn assert_released(shared: std::sync::Weak<Shared>) {
