@@ -14,7 +14,7 @@ use crate::devices::Devices;
 use crate::icons::{Icon, status_mark};
 use crate::live::{ConnectionOutcome, Live, Phase};
 use crate::session::{RequestError, RequestOutcome, is_eligible};
-use crate::{DeviceSnapshot, DeviceView, Layout};
+use crate::{DeviceSnapshot, DeviceView, Layout, window_top_inset};
 
 impl DeviceView {
     /// The app's devices. Only a view that was given them renders the live workspace.
@@ -84,7 +84,7 @@ impl DeviceView {
                     .h_full()
                     .overflow_y_scroll()
                     .px(theme.space(Space::ExtraLarge))
-                    .pt(px(40.))
+                    .pt(window_top_inset(40., Space::ExtraLarge, &theme))
                     .pb(theme.space(Space::ExtraLarge))
                     .child(
                         div()
@@ -107,7 +107,7 @@ impl DeviceView {
             .items_center()
             .justify_center()
             .px(theme.space(Space::ExtraLarge))
-            .pt(px(36.))
+            .pt(window_top_inset(36., Space::ExtraLarge, &theme))
             .pb(theme.space(Space::ExtraLarge))
             .child(
                 self.render_onboarding_card(cx)
@@ -129,6 +129,8 @@ impl DeviceView {
         let palette = theme.palette();
         let denied = self.devices(cx).is_authorization_blocked();
 
+        // Only macOS withholds Bluetooth access from an app, so the way out is that
+        // platform's.
         let (title, body, primary): (&str, &str, AnyElement) = if denied {
             (
                 "Bluetooth access is off",
@@ -207,7 +209,7 @@ impl DeviceView {
             .size_full()
             .flex()
             .flex_col()
-            .pt(px(36.))
+            .pt(window_top_inset(36., Space::Large, &theme))
             .child(
                 div()
                     .flex()
@@ -240,7 +242,11 @@ impl DeviceView {
         let palette = cx.theme().palette();
         Tooltip::new(
             "refresh-tooltip",
-            "Refresh paired devices (⌘R)",
+            if cfg!(target_os = "macos") {
+                "Refresh paired devices (⌘R)"
+            } else {
+                "Refresh paired devices (Ctrl+R)"
+            },
             Button::new("list-paired-devices")
                 .icon(Icon::Refresh.render(16., palette.on_surface))
                 .accessibility_label("Refresh paired devices")
@@ -288,10 +294,14 @@ impl DeviceView {
             ],
             Ok(_) => vec![
                 Text::body("No paired devices").weight(TextWeight::Medium),
-                Text::label("Pair headphones in System Settings, then refresh.")
-                    .id("paired-device-list-empty")
-                    .muted()
-                    .wrap(),
+                Text::label(if cfg!(target_os = "macos") {
+                    "Pair headphones in System Settings, then refresh."
+                } else {
+                    "Pair headphones in Settings, then refresh."
+                })
+                .id("paired-device-list-empty")
+                .muted()
+                .wrap(),
             ],
         }
     }

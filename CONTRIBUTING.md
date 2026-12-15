@@ -10,4 +10,4 @@ Keep the specification, schema, examples and [conformance cases](spec/0.2/confor
 
 Identify the model, firmware, host platform and how the observation was obtained. For a write, include the requested change and the device's subsequent report. Label synthetic traces and distinguish observed behavior from an inference. If captures are shared, trim them to the exchange under discussion and remove pairing keys, device addresses, serial numbers and personal device names.
 
-On macOS the app can [record a session](README.md#record-a-session) as a trace that replays through the plugin's engine. A trace already leaves out the device address and name. Its bytes are kept as exchanged, because an edited frame no longer replays, so look for a serial number in the trace before sharing it.
+On macOS and Windows the app can [record a session](README.md#record-a-session) as a trace that replays through the plugin's engine. A trace already leaves out the device address and name. Its bytes are kept as exchanged, because an edited frame no longer replays, so look for a serial number in the trace before sharing it.
