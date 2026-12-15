@@ -74,8 +74,9 @@ pub struct ServiceDiscovery {
 pub enum DiscoverySource {
     #[default]
     Fresh,
-    /// The service records the system has stored, read after the query to the device
-    /// failed or timed out.
+    /// The service records the system has stored, read after a device that was reached
+    /// did not answer the query in time. Only the macOS backend reports it: Windows
+    /// gives the same failure for an absent device, and keeps stored records for it too.
     CachedAfterTimeout,
 }
 

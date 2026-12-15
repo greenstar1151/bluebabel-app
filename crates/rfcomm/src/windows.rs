@@ -29,8 +29,8 @@ use windows_sys::core::GUID;
 
 use super::sdp::{L2CAP, PNP_INFORMATION, Records};
 use super::{
-    BluetoothAuthorization, ChannelEvent, ChannelState, DiscoverySource, Error, OutputState,
-    PairedDevice, ServiceDiscovery, parse_address,
+    BluetoothAuthorization, ChannelEvent, ChannelState, Error, OutputState, PairedDevice,
+    ServiceDiscovery, parse_address,
 };
 
 /// The most bytes one write hands to the socket.
@@ -193,47 +193,27 @@ fn discover(address: u64) -> Result<ServiceDiscovery, Error> {
         .chain([0])
         .collect();
     let mut records = Records::default();
-    let source = match lookup(&context, L2CAP, LUP_FLUSHCACHE, &mut records) {
-        Ok(()) => DiscoverySource::Fresh,
-        // Winsock connects to the device and reads its records in one call, so the code
-        // does not tell which of the two failed. An absent device is the usual cause.
-        Err(code) => {
-            records = Records::default();
-            let _ = lookup(&context, L2CAP, 0, &mut records);
-            if !records.has_services() {
-                return Err(Error::ConnectDevice(code));
-            }
-            DiscoverySource::CachedAfterTimeout
-        }
-    };
+    // Winsock connects to the device and reads its records in one call, so the code
+    // does not tell which of the two failed. An absent device is the usual cause.
+    lookup(&context, L2CAP, &mut records).map_err(Error::ConnectDevice)?;
     // A Device ID record need not name L2CAP, and then the first query leaves it out.
     if !records.has_pnp_record() {
-        match source {
-            DiscoverySource::Fresh => {
-                match lookup(&context, PNP_INFORMATION, LUP_FLUSHCACHE, &mut records) {
-                    // The device answered a moment ago, so this is a device without the
-                    // record.
-                    Ok(()) | Err(WSASERVICE_NOT_FOUND) => {}
-                    // Records that lack an answer the device did not give are not what
-                    // the device has.
-                    Err(code) => return Err(Error::ReadServices(code)),
-                }
-            }
-            DiscoverySource::CachedAfterTimeout => {
-                let _ = lookup(&context, PNP_INFORMATION, 0, &mut records);
-            }
+        match lookup(&context, PNP_INFORMATION, &mut records) {
+            // The device answered a moment ago, so this is a device without the record.
+            Ok(()) | Err(WSASERVICE_NOT_FOUND) => {}
+            // Records that lack an answer the device did not give are not what the
+            // device has.
+            Err(code) => return Err(Error::ReadServices(code)),
         }
     }
-    Ok(ServiceDiscovery {
-        source,
-        ..records.finish()
-    })
+    Ok(records.finish())
 }
 
-/// Adds every record of the device that names the class. `LUP_FLUSHCACHE` in `flags`
-/// asks the device itself; without it Windows answers from the records it has stored.
-fn lookup(context: &[u16], class: Uuid, flags: u32, records: &mut Records) -> Result<(), i32> {
-    let flags = flags | LUP_RETURN_BLOB;
+/// Adds every record of the device that names the class. `LUP_FLUSHCACHE` asks the
+/// device itself: without it Windows answers from the records it has stored, which an
+/// absent device has too.
+fn lookup(context: &[u16], class: Uuid, records: &mut Records) -> Result<(), i32> {
+    let flags = LUP_FLUSHCACHE | LUP_RETURN_BLOB;
     let mut class = GUID::from_u128(class.as_u128());
     // SAFETY: the structure is plain data, for which all zeroes is a valid value.
     let mut query: WSAQUERYSETW = unsafe { zeroed() };

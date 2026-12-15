@@ -196,10 +196,6 @@ impl Records {
         }
     }
 
-    pub(crate) fn has_services(&self) -> bool {
-        !self.services.is_empty()
-    }
-
     /// Whether any record so far belongs to the Device ID profile.
     pub(crate) fn has_pnp_record(&self) -> bool {
         self.pnp != Pnp::Missing
@@ -367,7 +363,8 @@ mod tests {
         records.add(&[0x35, 0xff, 0x09]);
         records.add(&[0x37, 0xff, 0xff, 0xff, 0xff]);
         records.add(&short_uuid(0x1101));
-        assert!(!records.has_services() && !records.has_pnp_record());
+        assert!(!records.has_pnp_record());
+        assert_eq!(records.finish(), ServiceDiscovery::default());
     }
 
     #[test]
