@@ -17,6 +17,7 @@ mod snapshot;
 pub mod trace;
 #[cfg(target_os = "windows")]
 mod tray;
+mod window_frame;
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -86,6 +87,7 @@ impl DeviceView {
         .detach();
         cx.on_focus_lost(window, |view, window, cx| view.focus.focus(window, cx))
             .detach();
+        window_frame::observe(window, cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         #[cfg(bluetooth)]
@@ -404,7 +406,7 @@ impl DeviceView {
         )
     }
 
-    fn render_preview_body(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_preview_body(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let snapshot = self.recording.clone();
         let header = self.render_preview_header(snapshot.as_ref(), cx);
@@ -423,7 +425,7 @@ impl DeviceView {
         let firmware = snapshot
             .as_ref()
             .and_then(|device| self.render_firmware_footnote(device));
-        let top_inset = window_top_inset(40., Space::ExtraLarge, &theme);
+        let top_inset = window_top_inset(window, 40., Space::ExtraLarge, &theme);
 
         div()
             .id("preview-scroll")
@@ -449,11 +451,7 @@ impl DeviceView {
 }
 
 impl Render for DeviceView {
-    fn render(
-        &mut self,
-        #[cfg_attr(not(bluetooth), allow(unused_variables))] window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(status_item)]
         if let Layout::Popover { max_height, .. } = self.layout {
             return self.render_popover(max_height, window, cx);
@@ -466,16 +464,15 @@ impl Render for DeviceView {
         let body = if self.devices.is_some() {
             self.render_live_workspace(window, cx)
         } else {
-            self.render_preview_body(cx)
+            self.render_preview_body(window, cx)
         };
         #[cfg(not(bluetooth))]
-        let body = self.render_preview_body(cx);
+        let body = self.render_preview_body(window, cx);
 
         let root = div()
             .id("device-window")
             .track_focus(&self.focus)
             .size_full()
-            .bg(palette.background)
             .text_color(palette.on_surface);
 
         #[cfg(bluetooth)]
@@ -490,16 +487,22 @@ impl Render for DeviceView {
                 }
             }));
 
-        root.child(body).into_any_element()
+        window_frame::frame(root.child(body), window, cx)
     }
 }
 
-/// The space a window leaves above its content. The macOS window draws its content
-/// under a transparent title bar, so the content clears the window's controls by
-/// `under_title_bar`. Elsewhere the system draws the title bar above the content,
-/// which then keeps the distance `otherwise`.
-fn window_top_inset(under_title_bar: f32, otherwise: Space, theme: &Theme) -> Pixels {
-    if cfg!(target_os = "macos") {
+/// The space a window leaves above its content. The content of a macOS window lies
+/// under a transparent title bar, and so does the content of a window that draws its
+/// own title bar, so it clears the window's buttons by `under_title_bar`. Elsewhere the
+/// system draws the title bar above the content, which then keeps the distance
+/// `otherwise`.
+fn window_top_inset(
+    window: &Window,
+    under_title_bar: f32,
+    otherwise: Space,
+    theme: &Theme,
+) -> Pixels {
+    if cfg!(target_os = "macos") || window_frame::draws_title_bar(window) {
         px(under_title_bar)
     } else {
         theme.space(otherwise)
