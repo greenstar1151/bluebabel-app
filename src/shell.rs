@@ -77,6 +77,9 @@ pub(crate) fn start(devices: Entity<Devices>, cx: &mut App) {
 }
 
 fn install(devices: Entity<Devices>, cx: &mut App) {
+    // Outside macOS, GPUI quits an app as its last window closes. This app stays on as
+    // its item with every window closed.
+    cx.set_quit_mode(QuitMode::Explicit);
     let (events, reported) = async_channel::unbounded();
     cx.set_global(Shell {
         item: Item::new("BlueBabel", events),
