@@ -284,8 +284,8 @@ fn resize_cursor(edge: ResizeEdge) -> CursorStyle {
 /// Whether a press on the title bar is waiting to become a drag.
 #[derive(Default)]
 struct TitleBarPress {
-    /// The primary button went down on the title bar and the pointer has not moved
-    /// since. The first movement hands the window to the desktop to move.
+    /// The primary button went down on the title bar and is held, and the pointer has
+    /// not moved since. The first movement hands the window to the desktop to move.
     armed: bool,
 }
 
@@ -330,24 +330,6 @@ fn render_title_bar(active: bool, window: &mut Window, cx: &mut App) -> impl Int
                 }
             }),
         )
-        .on_mouse_up(
-            MouseButton::Left,
-            window.listener_for(&press, |press, _: &MouseUpEvent, _, _| press.armed = false),
-        )
-        .on_mouse_down_out(
-            window.listener_for(&press, |press, _: &MouseDownEvent, _, _| {
-                press.armed = false
-            }),
-        )
-        .on_mouse_move(
-            window.listener_for(&press, |press, _: &MouseMoveEvent, window, _| {
-                if press.armed {
-                    // The desktop takes the pointer for the move and reports no release.
-                    press.armed = false;
-                    window.start_window_move();
-                }
-            }),
-        )
         .on_mouse_down(MouseButton::Right, move |event, window, _| {
             if controls.window_menu {
                 window.show_window_menu(event.position);
@@ -355,6 +337,38 @@ fn render_title_bar(active: bool, window: &mut Window, cx: &mut App) -> impl Int
         })
         .child(group(leading, cx))
         .child(group(trailing, cx))
+        .child(follow_press(press))
+}
+
+/// Follows a press on the title bar to its end, wherever in the window the pointer is
+/// by then. The first movement or the release can already be outside the strip, where
+/// the strip's own listeners hear nothing.
+fn follow_press(press: Entity<TitleBarPress>) -> impl IntoElement {
+    canvas(
+        |_, _, _| (),
+        move |_, _, window, _| {
+            let released = press.clone();
+            window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
+                if phase != DispatchPhase::Capture || !press.read(cx).armed {
+                    return;
+                }
+                press.update(cx, |press, _| press.armed = false);
+                // A movement with the button up means its release went unseen, as one
+                // outside the window does. The desktop takes the pointer for the move
+                // and reports no release of its own.
+                if event.pressed_button == Some(MouseButton::Left) {
+                    window.start_window_move();
+                }
+            });
+            window.on_mouse_event(move |event: &MouseUpEvent, phase, _, cx| {
+                if phase == DispatchPhase::Capture && event.button == MouseButton::Left {
+                    released.update(cx, |press, _| press.armed = false);
+                }
+            });
+        },
+    )
+    .absolute()
+    .size_0()
 }
 
 /// The window buttons before and after the title bar's free space, in order.
@@ -599,8 +613,8 @@ mod tests {
 mod render_tests {
     use gpui_kit::{
         AppContext as _, Bounds, Context, Decorations, InteractiveElement as _, IntoElement,
-        Modifiers, Render, Styled as _, TestAppContext, Tiling, VisualTestContext, Window,
-        WindowBounds, WindowOptions, div, point, px, size,
+        Modifiers, MouseButton, Render, Styled as _, TestAppContext, Tiling, VisualTestContext,
+        Window, WindowBounds, WindowOptions, div, point, px, size,
     };
 
     use super::{
@@ -645,6 +659,31 @@ mod render_tests {
         visual.simulate_click(close, Modifiers::default());
         visual.run_until_parked();
         assert!(cx.windows().is_empty());
+    }
+
+    #[gpui_kit::test]
+    fn a_press_released_outside_the_title_bar_does_not_move_the_window_later(
+        cx: &mut TestAppContext,
+    ) {
+        let (handle, _) = cx.update(|cx| {
+            gpui_kit::init(cx);
+            bluebabel_ui::init(cx.window_appearance(), cx);
+            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Bare)).unwrap()
+        });
+        cx.run_until_parked();
+        cx.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
+            .unwrap();
+
+        let on_title_bar = point(px(100.), SHADOW_SIZE + BORDER_WIDTH + TITLE_BAR_HEIGHT / 2.);
+        let on_content = point(px(100.), SHADOW_SIZE + TITLE_BAR_HEIGHT + px(60.));
+        let mut visual = VisualTestContext::from_window(handle, cx);
+        visual.simulate_mouse_down(on_title_bar, MouseButton::Left, Modifiers::default());
+        visual.simulate_mouse_up(on_content, MouseButton::Left, Modifiers::default());
+        // The test platform cannot move a window and panics when asked to, so reaching
+        // the end shows that the pointer crossing the title bar asked for no move.
+        visual.simulate_mouse_move(on_title_bar, None, Modifiers::default());
+        visual.run_until_parked();
+        assert_eq!(cx.windows().len(), 1);
     }
 
     #[gpui_kit::test]
