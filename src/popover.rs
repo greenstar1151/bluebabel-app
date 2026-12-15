@@ -95,10 +95,7 @@ impl DeviceView {
                 let Some(panel) = children.first() else {
                     return;
                 };
-                let height = panel.size.height.ceil();
-                if height != window.viewport_size().height {
-                    shell::fit_popover(window, height, cx);
-                }
+                shell::fit_popover(window, panel.size.height.ceil(), cx);
             })
             .id("popover")
             .track_focus(&self.focus)

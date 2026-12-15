@@ -88,12 +88,19 @@ fn install(devices: Entity<Devices>, cx: &mut App) {
     });
     cx.spawn(async move |cx| {
         while let Ok(event) = reported.recv().await {
-            cx.update(|cx| match event {
-                ItemEvent::Clicked(clicked_at) => toggle_popover(clicked_at, cx),
-                #[cfg(target_os = "windows")]
-                ItemEvent::OpenWindow => show_window(cx),
-                #[cfg(target_os = "windows")]
-                ItemEvent::Quit => cx.quit(),
+            cx.update(|cx| {
+                // What the item reported before the app was asked to quit can arrive
+                // after the shell is gone.
+                if !cx.has_global::<Shell>() {
+                    return;
+                }
+                match event {
+                    ItemEvent::Clicked(clicked_at) => toggle_popover(clicked_at, cx),
+                    #[cfg(target_os = "windows")]
+                    ItemEvent::OpenWindow => show_window(cx),
+                    #[cfg(target_os = "windows")]
+                    ItemEvent::Quit => cx.quit(),
+                }
             });
         }
     })
@@ -188,19 +195,28 @@ fn open_popover(cx: &mut App) {
     }
 }
 
-/// Gives the popover's window the height of its content.
+/// Gives the popover's window the height of its content, when it has another.
 pub(crate) fn fit_popover(window: &mut Window, height: Pixels, cx: &mut App) {
+    // A window is a whole number of device pixels tall, which a display scale such as
+    // 1.5 turns into a height GPUI reports with a fraction. Heights are compared in
+    // device pixels, where the window can have the one asked for.
+    let scale = window.scale_factor();
+    let viewport = window.viewport_size();
+    let device_height = (height.as_f32() * scale).ceil();
+    if device_height == (viewport.height.as_f32() * scale).round() {
+        return;
+    }
     #[cfg(target_os = "windows")]
     if cx
         .try_global::<Shell>()
         .is_some_and(|shell| shell.popover_grows_up)
     {
-        crate::tray::grow_popover_up(window, height, cx);
+        crate::tray::grow_popover_up(window, device_height as i32, cx);
         return;
     }
     #[cfg(not(target_os = "windows"))]
     let _ = cx;
-    window.resize(size(window.viewport_size().width, height));
+    window.resize(size(viewport.width, px(device_height / scale)));
 }
 
 /// Whether starting the app opens its window as well as adding the item.
@@ -217,6 +233,10 @@ pub(crate) fn opens_window_at_launch(authorization: BluetoothAuthorization) -> b
 
 /// Brings the window to the front, opening it if it is closed.
 pub(crate) fn show_window(cx: &mut App) {
+    // A request made as the app quits can arrive after the shell is gone.
+    if !cx.has_global::<Shell>() {
+        return;
+    }
     let shell = cx.global::<Shell>();
     if let Some(popover) = shell.popover {
         let _ = popover.update(cx, |_, window, _| window.remove_window());

@@ -755,8 +755,8 @@ fn register_window_commands(cx: &mut App) {
         KeyBinding::new(REFRESH_DEVICES_KEY, RefreshDevices, None),
         KeyBinding::new("escape", CancelConnect, None),
     ]);
-    // Only macOS gives an app a menu bar and a key that quits it. Elsewhere the app
-    // quits with its window.
+    // Only macOS gives an app a menu bar and a key that quits it. On Windows the app
+    // quits from its popover or from the menu of its notification area icon.
     #[cfg(target_os = "macos")]
     {
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
