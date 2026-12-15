@@ -1,4 +1,5 @@
-//! The popover layout of the device view, which the menu bar item opens.
+//! The popover layout of the device view, which the item in the menu bar or the
+//! notification area opens.
 //!
 //! One panel holds the chosen device's connection, battery and noise control, the other
 //! audio devices to choose from, and the way to the window. Its parts are set apart by
@@ -15,6 +16,12 @@ use crate::devices::Devices;
 use crate::live_controls::{Selected, paired_label_map, partition_devices};
 use crate::{CancelConnect, CloseWindow, DeviceView, Layout, RefreshDevices, shell};
 
+/// The command that ends the app, in the word each platform uses for it.
+const QUIT_LABEL: &str = if cfg!(target_os = "windows") {
+    "Exit"
+} else {
+    "Quit"
+};
 /// The height a status mark takes beside a section's label.
 const MARK_HEIGHT: f32 = 28.;
 
@@ -84,14 +91,13 @@ impl DeviceView {
 
         div()
             // The window takes the height of the panel, which follows what it shows.
-            .on_children_prepainted(|children, window, _| {
+            .on_children_prepainted(|children, window, cx| {
                 let Some(panel) = children.first() else {
                     return;
                 };
-                let viewport = window.viewport_size();
                 let height = panel.size.height.ceil();
-                if height != viewport.height {
-                    window.resize(size(viewport.width, height));
+                if height != window.viewport_size().height {
+                    shell::fit_popover(window, height, cx);
                 }
             })
             .id("popover")
@@ -292,8 +298,8 @@ impl DeviceView {
                     .children(listed.then(|| self.render_refresh_button(cx)))
                     .child(
                         Button::new("quit")
-                            .label("Quit")
-                            .accessibility_label("Quit BlueBabel")
+                            .label(QUIT_LABEL)
+                            .accessibility_label(format!("{QUIT_LABEL} BlueBabel"))
                             .variant(ButtonVariant::Text)
                             .size(ControlSize::Compact)
                             .on_click(|_, _, cx| cx.quit()),

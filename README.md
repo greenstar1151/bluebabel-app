@@ -39,15 +39,15 @@ Pair your headset in Settings, then run the app.
 cargo run --locked
 ```
 
-BlueBabel opens a window that lists your paired devices. Closing the window quits BlueBabel, which ends its connection to a headset.
+BlueBabel opens its window, which lists your paired devices, and adds an icon to the notification area of the taskbar. Windows may keep a new icon among the hidden ones, behind the arrow beside the notification area. Click the icon for a popover that shows one headset’s connection, battery and noise control, with your other audio devices listed below it. Closing the window leaves BlueBabel running in the notification area. To open the window again, click **Open BlueBabel** in the popover or in the icon’s right-click menu, or start BlueBabel again. To quit, click **Exit** in the popover or in that menu.
 
 ## Use a headset
 
-Choose a headset from the paired-device list and click **Connect**. BlueBabel connects to a headset only when you ask, and keeps that connection open until you disconnect or quit. On macOS the connection stays open with the window and the popover closed. BlueBabel checks for a compatible device plugin when you connect. Battery levels and listening mode reflect what the headset reports. While a mode change is pending, BlueBabel keeps showing the last reported mode and then shows the request’s outcome.
+Choose a headset from the paired-device list and click **Connect**. BlueBabel connects to a headset only when you ask, and keeps that connection open with the window and the popover closed until you disconnect or quit. It checks for a compatible device plugin when you connect. Battery levels and listening mode reflect what the headset reports. While a mode change is pending, BlueBabel keeps showing the last reported mode and then shows the request’s outcome.
 
 ## Record a session
 
-To keep a trace of each connection, start the app with `--trace-sessions` and the absolute path of a directory. The option is read at launch, so quit BlueBabel first if it is running.
+To keep a trace of each connection, start the app with `--trace-sessions` and the absolute path of a directory. The option is read at launch, so quit BlueBabel first if it is running: on Windows a second launch only brings the running app’s window to the front.
 
 ```sh
 open target/BlueBabel.app --args --trace-sessions "$PWD/traces"

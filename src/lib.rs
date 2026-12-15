@@ -7,14 +7,16 @@ mod live;
 mod live_controls;
 #[cfg(target_os = "macos")]
 mod menu_bar;
-#[cfg(target_os = "macos")]
+#[cfg(status_item)]
 mod popover;
 pub mod registry;
 pub mod session;
-#[cfg(target_os = "macos")]
+#[cfg(status_item)]
 mod shell;
 mod snapshot;
 pub mod trace;
+#[cfg(target_os = "windows")]
+mod tray;
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -57,10 +59,10 @@ struct DeviceView {
     layout: Layout,
 }
 
-/// The two surfaces that show the app's devices. A popover hangs from a menu bar item,
-/// so only a shell that has one opens it.
+/// The two surfaces that show the app's devices. A popover opens from an item in the
+/// menu bar or the notification area, so only a shell that has one opens it.
 #[cfg(bluetooth)]
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+#[cfg_attr(not(status_item), allow(dead_code))]
 #[derive(Clone, Copy)]
 enum Layout {
     Window,
@@ -452,7 +454,7 @@ impl Render for DeviceView {
         #[cfg_attr(not(bluetooth), allow(unused_variables))] window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
-        #[cfg(target_os = "macos")]
+        #[cfg(status_item)]
         if let Layout::Popover { max_height, .. } = self.layout {
             return self.render_popover(max_height, window, cx);
         }
@@ -589,9 +591,10 @@ const NO_LIVE_SESSIONS: &str = if cfg!(target_os = "macos") {
     "--trace-sessions records live connections, which are not available on this platform"
 };
 
-/// Starts the app. A launch that connects to headsets shows the paired devices: from a
-/// menu bar item where the platform has one, and otherwise in a window that quits the
-/// app when it closes. Any other launch previews a recorded session in that window.
+/// Starts the app. A launch that connects to headsets shows the paired devices: from an
+/// item in the menu bar or the notification area where the platform has one, and
+/// otherwise in a window that quits the app when it closes. Any other launch previews a
+/// recorded session in that window.
 pub fn run(
     plugins: &[Registration],
     recording: Recording<'_>,
@@ -606,6 +609,12 @@ pub fn run(
         }
     }
     let live = connects_to_devices();
+    // The app keeps running without a window, so starting it again asks the running
+    // instance for its window.
+    #[cfg(target_os = "windows")]
+    if live && !tray::claim_instance() {
+        return Ok(());
+    }
     if let Some(directory) = &options.trace_directory {
         if !live {
             return Err(NO_LIVE_SESSIONS.into());
@@ -650,17 +659,9 @@ pub fn run(
                 devices
             })
         });
-        #[cfg(target_os = "macos")]
+        #[cfg(status_item)]
         if let Some(devices) = devices {
-            let authorization = bluebabel_rfcomm::bluetooth_authorization();
-            shell::install(devices, cx);
-            if shell::opens_window_at_launch(authorization) {
-                shell::show_window(cx);
-            } else {
-                // GPUI gives the app a place in the Dock as it starts, whatever the
-                // bundle declares.
-                cx.set_activation_policy(ActivationPolicy::Accessory);
-            }
+            shell::start(devices, cx);
             return;
         }
         open_device_window(
@@ -769,7 +770,7 @@ fn register_window_commands(cx: &mut App) {
     }
 }
 
-#[cfg(all(target_os = "macos", test))]
+#[cfg(all(status_item, test))]
 mod popover_tests;
 #[cfg(all(bluetooth, test))]
 mod window_tests;

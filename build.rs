@@ -9,4 +9,10 @@ fn main() {
     if matches!(os.as_str(), "macos" | "windows") {
         println!("cargo::rustc-cfg=bluetooth");
     }
+    // The platforms where the app lives in an item of the menu bar or the notification
+    // area, with a popover as its main surface.
+    println!("cargo::rustc-check-cfg=cfg(status_item)");
+    if matches!(os.as_str(), "macos" | "windows") {
+        println!("cargo::rustc-cfg=status_item");
+    }
 }
