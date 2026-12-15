@@ -1,15 +1,33 @@
-//! Paired-device enumeration, service discovery and RFCOMM streams on macOS.
-//! The native handles belong to the main thread and require its run loop to run.
+//! Paired-device enumeration, service discovery and RFCOMM streams.
+//!
+//! Each supported system has a backend with the same surface: `bluetooth_authorization`,
+//! `paired_devices`, `Discovery` and `Channel`. A discovery and a channel work in the
+//! background. Each signals activity, and the caller then polls it for its result or its
+//! events.
+//!
+//! On macOS the native handles belong to the main thread and require its run loop to
+//! run. On Windows every system call blocks, so a discovery and a channel each work on
+//! threads of their own and can be used from any thread.
 
 use std::fmt;
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+use std::io;
 use uuid::Uuid;
 
 #[cfg(target_os = "macos")]
 mod macos;
+#[cfg(any(target_os = "windows", test))]
+mod sdp;
+#[cfg(target_os = "windows")]
+mod windows;
 #[cfg(target_os = "macos")]
 pub use macos::{Channel, Discovery, bluetooth_authorization, paired_devices};
+#[cfg(target_os = "windows")]
+pub use windows::{Channel, Discovery, bluetooth_authorization, paired_devices};
 
-/// Passive macOS Bluetooth TCC permission state.
+/// Whether the system lets this app use Bluetooth, read without prompting the user.
+///
+/// Windows asks for no consent per app, so its backend always reports `Allowed`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BluetoothAuthorization {
     NotDetermined,
@@ -56,7 +74,9 @@ pub struct ServiceDiscovery {
 pub enum DiscoverySource {
     #[default]
     Fresh,
-    /// macOS's stored service records after SDP timed out.
+    /// The service records the system has stored, read after a device that was reached
+    /// did not answer the query in time. Only the macOS backend reports it: Windows
+    /// gives the same failure for an absent device, and keeps stored records for it too.
     CachedAfterTimeout,
 }
 
@@ -126,7 +146,57 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
-#[cfg(target_os = "macos")]
+/// Reads an address written as six pairs of hexadecimal digits, all separated by colons
+/// or all by hyphens. The most significant byte comes first.
+#[cfg(any(target_os = "macos", target_os = "windows", test))]
+fn parse_address(address: &str) -> Result<[u8; 6], Error> {
+    let bytes = address.as_bytes();
+    if bytes.len() != 17 || !matches!(bytes[2], b':' | b'-') {
+        return Err(Error::InvalidAddress);
+    }
+    let separator = bytes[2];
+    let mut parsed = [0; 6];
+    for (index, chunk) in bytes.chunks(3).enumerate() {
+        let digit = |byte: u8| (byte as char).to_digit(16).ok_or(Error::InvalidAddress);
+        if chunk.get(2).is_some_and(|&byte| byte != separator) {
+            return Err(Error::InvalidAddress);
+        }
+        parsed[index] = (digit(chunk[0])? << 4 | digit(chunk[1])?) as u8;
+    }
+    Ok(parsed)
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[derive(PartialEq, Eq)]
+enum ChannelState {
+    Opening,
+    Ready,
+    Writing,
+    Closed,
+}
+
+/// What became of the bytes the caller last handed to a channel.
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+#[derive(Clone, Copy)]
+enum OutputState {
+    Idle,
+    Pending,
+    Closed(i32),
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
+impl OutputState {
+    fn flush(self) -> io::Result<()> {
+        match self {
+            Self::Idle => Ok(()),
+            Self::Pending => Err(io::ErrorKind::WouldBlock.into()),
+            Self::Closed(0) => Err(io::ErrorKind::BrokenPipe.into()),
+            Self::Closed(status) => Err(io::Error::other(Error::Platform(status))),
+        }
+    }
+}
+
+#[cfg(any(target_os = "macos", target_os = "windows"))]
 impl std::io::Write for Channel {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         Channel::write(self, buf).map_err(|e| match e {
@@ -171,6 +241,25 @@ mod tests {
         assert!(speaker.is_audio_device() && speaker.is_speaker());
         assert!(!keyboard.is_audio_device() && !keyboard.is_speaker());
         assert!(!le_only.is_audio_device() && !le_only.is_speaker());
+    }
+
+    #[test]
+    fn reads_addresses_with_either_separator() {
+        for address in ["0a:1b:2c:3d:4e:5f", "0A-1b-2C-3d-4E-5f"] {
+            assert_eq!(
+                parse_address(address),
+                Ok([0x0a, 0x1b, 0x2c, 0x3d, 0x4e, 0x5f])
+            );
+        }
+        for address in [
+            "0a:1b-2c:3d:4e:5f",
+            "0a:1b:2c:3d:4e:5g",
+            "0a:1b:2c:3d:4e",
+            "0a:1b:2c:3d:4e:5f:",
+            "+a:1b:2c:3d:4e:5f",
+        ] {
+            assert_eq!(parse_address(address), Err(Error::InvalidAddress));
+        }
     }
 
     #[test]

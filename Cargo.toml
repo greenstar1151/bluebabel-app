@@ -30,7 +30,7 @@ uuid = { version = "1", features = ["serde"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 async-channel = "2"
-bluebabel-macos-rfcomm = { path = "crates/macos-rfcomm" }
+bluebabel-rfcomm = { path = "crates/rfcomm" }
 futures-lite = "2"
 gpui-base = "=0.9.1"
 objc2 = "0.6"

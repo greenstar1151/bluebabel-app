@@ -1,4 +1,4 @@
-use bluebabel_macos_rfcomm::{BluetoothAuthorization, PairedDevice};
+use bluebabel_rfcomm::{BluetoothAuthorization, PairedDevice};
 use gpui_base::test_support::find;
 use gpui_kit::{
     AnyWindowHandle, App, AppContext as _, Entity, KeyDownEvent, KeyUpEvent, Keystroke,

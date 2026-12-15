@@ -611,7 +611,7 @@ pub fn run(
         register_window_commands(cx);
         #[cfg(target_os = "macos")]
         if bundled {
-            let authorization = bluebabel_macos_rfcomm::bluetooth_authorization();
+            let authorization = bluebabel_rfcomm::bluetooth_authorization();
             let mut live = live::Live::new(registry);
             if let Some(directory) = trace_directory {
                 live.record_traces(directory);
@@ -620,7 +620,7 @@ pub fn run(
                 let mut devices = devices::Devices::new(live, authorization);
                 // Listing prompts for Bluetooth access, so it waits for the user to ask
                 // unless access is already granted.
-                if authorization == bluebabel_macos_rfcomm::BluetoothAuthorization::Allowed {
+                if authorization == bluebabel_rfcomm::BluetoothAuthorization::Allowed {
                     devices.load_paired(cx);
                 }
                 devices

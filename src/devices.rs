@@ -6,7 +6,7 @@
 use std::time::{Duration, Instant};
 
 use bluebabel_device_contract::WriteOutcome;
-use bluebabel_macos_rfcomm::{
+use bluebabel_rfcomm::{
     BluetoothAuthorization, PairedDevice, bluetooth_authorization, paired_devices,
 };
 use gpui_kit::{Context, Task};

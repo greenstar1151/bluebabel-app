@@ -14,7 +14,7 @@ fn main() {
         .files(["native/channel.m", "native/discovery.m"])
         .flag("-fobjc-arc")
         .flag("-fblocks")
-        .compile("bluebabel_rfcomm");
+        .compile("bluebabel_rfcomm_native");
     println!("cargo:rustc-link-lib=framework=CoreBluetooth");
     println!("cargo:rustc-link-lib=framework=Foundation");
     println!("cargo:rustc-link-lib=framework=IOBluetooth");
