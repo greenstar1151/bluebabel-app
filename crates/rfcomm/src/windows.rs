@@ -74,9 +74,16 @@ pub fn paired_devices() -> Result<Vec<PairedDevice>, Error> {
             break;
         }
     }
+    // SAFETY: reads the calling thread's last error code, which closing the search
+    // could replace.
+    let ended = unsafe { GetLastError() };
     // SAFETY: the handle came from BluetoothFindFirstDevice and is closed once.
     unsafe { BluetoothFindDeviceClose(find) };
-    Ok(devices)
+    match ended {
+        ERROR_NO_MORE_ITEMS => Ok(devices),
+        // A search that stopped early has not listed every device.
+        code => Err(Error::Platform(code as i32)),
+    }
 }
 
 fn paired_device(info: &BLUETOOTH_DEVICE_INFO) -> PairedDevice {
@@ -143,24 +150,34 @@ fn spawn(name: &str, body: impl FnOnce() + Send + 'static) -> Result<(), Error> 
 pub struct Discovery {
     result: Receiver<Result<ServiceDiscovery, Error>>,
     activity: async_channel::Receiver<()>,
+    /// Keeps the activity signal open for as long as the discovery exists.
+    _signal: async_channel::Sender<()>,
+    dropped: Arc<AtomicBool>,
     taken: Cell<bool>,
 }
 
 impl Discovery {
     /// Starts reading the device's service records. A discovery that is dropped stops
-    /// reporting, and its query to the device ends on its own.
+    /// reporting: the query it has under way ends on its own, and it starts no other.
     pub fn start(address: &str) -> Result<Self, Error> {
         let address = address_number(address)?;
         winsock()?;
         let (send, result) = mpsc::channel();
         let (signal, activity) = async_channel::bounded(1);
-        spawn("bluetooth-discovery", move || {
-            let _ = send.send(discover(address));
-            let _ = signal.try_send(());
+        let dropped = Arc::new(AtomicBool::new(false));
+        spawn("bluetooth-discovery", {
+            let signal = signal.clone();
+            let dropped = dropped.clone();
+            move || {
+                let _ = send.send(discover(address, &dropped));
+                let _ = signal.try_send(());
+            }
         })?;
         Ok(Self {
             result,
             activity,
+            _signal: signal,
+            dropped,
             taken: Cell::new(false),
         })
     }
@@ -186,7 +203,13 @@ impl Discovery {
     }
 }
 
-fn discover(address: u64) -> Result<ServiceDiscovery, Error> {
+impl Drop for Discovery {
+    fn drop(&mut self) {
+        self.dropped.store(true, Ordering::Release);
+    }
+}
+
+fn discover(address: u64, dropped: &AtomicBool) -> Result<ServiceDiscovery, Error> {
     // The form in which Winsock writes a Bluetooth address.
     let context: Vec<u16> = format!("({})", format_address(address, ':'))
         .encode_utf16()
@@ -198,6 +221,9 @@ fn discover(address: u64) -> Result<ServiceDiscovery, Error> {
     lookup(&context, L2CAP, &mut records).map_err(Error::ConnectDevice)?;
     // A Device ID record need not name L2CAP, and then the first query leaves it out.
     if !records.has_pnp_record() {
+        if dropped.load(Ordering::Acquire) {
+            return Err(Error::Closed);
+        }
         match lookup(&context, PNP_INFORMATION, &mut records) {
             // The device answered a moment ago, so this is a device without the record.
             Ok(()) | Err(WSASERVICE_NOT_FOUND) => {}
@@ -295,6 +321,8 @@ struct Reporter {
 impl Reporter {
     fn report(&self, event: ChannelEvent) {
         {
+            // Held until the event is queued, so the two threads queue their events in
+            // the order in which they changed the state.
             let mut output = self.shared.output();
             match event {
                 ChannelEvent::Closed(status) if !matches!(*output, OutputState::Closed(_)) => {
@@ -305,8 +333,8 @@ impl Reporter {
                 }
                 _ => {}
             }
+            let _ = self.events.send(event);
         }
-        let _ = self.events.send(event);
         let _ = self.activity.try_send(());
     }
 }
@@ -315,6 +343,8 @@ pub struct Channel {
     shared: Arc<Shared>,
     events: Receiver<ChannelEvent>,
     activity: async_channel::Receiver<()>,
+    /// Keeps the activity signal open for as long as the channel exists.
+    _signal: async_channel::Sender<()>,
     state: ChannelState,
     writes: Sender<Vec<u8>>,
 }
@@ -372,7 +402,7 @@ impl Channel {
         let reporter = Reporter {
             shared: shared.clone(),
             events: send,
-            activity: signal,
+            activity: signal.clone(),
         };
         // The writing thread ends when `writes` is dropped, so a failure to start the
         // reading thread leaves nothing behind.
@@ -385,6 +415,7 @@ impl Channel {
             shared,
             events,
             activity,
+            _signal: signal,
             state: ChannelState::Opening,
             writes,
         })

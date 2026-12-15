@@ -4,6 +4,8 @@
 //! facts a connection needs are read: the service classes of a record, its RFCOMM
 //! channel and the Device ID profile's vendor and product.
 
+use std::collections::HashSet;
+
 use uuid::Uuid;
 
 use crate::ServiceDiscovery;
@@ -166,7 +168,7 @@ enum Pnp {
 /// Collects what the records of one device say.
 #[derive(Default)]
 pub(crate) struct Records {
-    seen: Vec<Vec<u8>>,
+    seen: HashSet<Vec<u8>>,
     services: Vec<(Uuid, u8)>,
     pnp: Pnp,
 }
@@ -175,13 +177,13 @@ impl Records {
     /// Takes one record as SDP carries it. A record that cannot be read adds nothing,
     /// and neither does a record that was already added.
     pub(crate) fn add(&mut self, bytes: &[u8]) {
-        if self.seen.iter().any(|seen| seen == bytes) {
+        if self.seen.contains(bytes) {
             return;
         }
-        self.seen.push(bytes.to_vec());
         let Some(record) = record(bytes) else {
             return;
         };
+        self.seen.insert(bytes.to_vec());
         if let Some(channel) = record.channel.filter(|channel| (1..=30).contains(channel)) {
             self.services
                 .extend(record.classes.iter().map(|&class| (class, channel)));
