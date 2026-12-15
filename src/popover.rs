@@ -88,6 +88,11 @@ impl DeviceView {
                     .child(body),
             )
             .child(footer);
+        // Windows draws a border around the popover's window, rounds its corners and
+        // casts its shadow, so the panel fills that window to its edges. On macOS the
+        // window has no shape of its own, and the panel is all that shows of it.
+        #[cfg(target_os = "windows")]
+        let panel = panel.rounded_none().border_0();
 
         div()
             // The window takes the height of the panel, which follows what it shows.
