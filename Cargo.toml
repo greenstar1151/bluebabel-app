@@ -28,12 +28,29 @@ serde_json = "1"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 uuid = { version = "1", features = ["serde"] }
 
-# The platforms on which the app connects to a headset. `build.rs` names them `bluetooth`.
+# The platforms on which the app connects to a headset and lives in a status item.
+# `build.rs` names them `bluetooth` and `status_item`.
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
 async-channel = "2"
 bluebabel-rfcomm = { path = "crates/rfcomm" }
 futures-lite = "2"
 gpui-base = "=0.9.1"
+raw-window-handle = "0.6"
+
+[target.'cfg(target_os = "windows")'.dependencies]
+# The version GPUI resolves. It draws the notification area icon from the app's SVG.
+resvg = { version = "0.46", default-features = false }
+windows-sys = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Registry",
+    "Win32_System_Threading",
+    "Win32_UI_HiDpi",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
@@ -60,7 +77,6 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSGeometry",
     "NSString",
 ] }
-raw-window-handle = "0.6"
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dev-dependencies]
 gpui-base = { version = "=0.9.1", features = ["test-support"] }

@@ -102,7 +102,7 @@ impl AssetSource for Assets {
     }
 }
 
-fn svg_markup(path: &str) -> Option<&'static str> {
+pub(crate) fn svg_markup(path: &str) -> Option<&'static str> {
     match path {
         "icons/headphones.svg" => Some(concat!(
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">"##,

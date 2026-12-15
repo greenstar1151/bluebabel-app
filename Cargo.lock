@@ -669,10 +669,12 @@ dependencies = [
  "objc2-foundation 0.3.2",
  "raw-window-handle",
  "regex",
+ "resvg",
  "serde",
  "serde_json",
  "toml 0.8.23",
  "uuid",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
