@@ -20,9 +20,9 @@ use windows_sys::Win32::Devices::Bluetooth::{
 use windows_sys::Win32::Foundation::{ERROR_NO_MORE_ITEMS, GetLastError, HANDLE};
 use windows_sys::Win32::Networking::WinSock::{
     INVALID_SOCKET, LUP_FLUSHCACHE, LUP_RETURN_BLOB, SD_BOTH, SOCK_STREAM, SOCKET, WSA_E_NO_MORE,
-    WSADATA, WSAEFAULT, WSAENOMORE, WSAGetLastError, WSALookupServiceBeginW, WSALookupServiceEnd,
-    WSALookupServiceNextW, WSAQUERYSETW, WSASERVICE_NOT_FOUND, WSAStartup, closesocket, connect,
-    recv, send, shutdown, socket,
+    WSADATA, WSAECONNABORTED, WSAECONNRESET, WSAEDISCON, WSAEFAULT, WSAENOMORE, WSAGetLastError,
+    WSALookupServiceBeginW, WSALookupServiceEnd, WSALookupServiceNextW, WSAQUERYSETW,
+    WSASERVICE_NOT_FOUND, WSAStartup, closesocket, connect, recv, send, shutdown, socket,
 };
 use windows_sys::Win32::System::IO::CancelIoEx;
 use windows_sys::core::GUID;
@@ -519,8 +519,18 @@ fn read(reporter: &Reporter, connect: impl FnOnce(SOCKET) -> Result<(), i32>) {
         match usize::try_from(received) {
             Ok(0) => break reporter.report(ChannelEvent::Closed(0)),
             Ok(len) => reporter.report(ChannelEvent::Data(buffer[..len].to_vec())),
-            Err(_) => break reporter.report(ChannelEvent::Closed(last_error())),
+            Err(_) => break reporter.report(ChannelEvent::Closed(end_status(last_error()))),
         }
+    }
+}
+
+/// The status of an open channel that a failed socket call ended. Winsock reports the
+/// other end closing the channel, and the loss of the link to it, as a reset or aborted
+/// connection. That is a close and not a failure, as it is on macOS.
+fn end_status(code: i32) -> i32 {
+    match code {
+        WSAECONNRESET | WSAECONNABORTED | WSAEDISCON => 0,
+        code => code,
     }
 }
 
@@ -533,7 +543,7 @@ fn write_pending(reporter: &Reporter, pending: Receiver<Vec<u8>>) {
             let sent = unsafe { send(socket, rest.as_ptr(), rest.len() as i32, 0) };
             match usize::try_from(sent) {
                 Ok(sent) if sent > 0 => rest = &rest[sent..],
-                _ => return reporter.report(ChannelEvent::Closed(last_error())),
+                _ => return reporter.report(ChannelEvent::Closed(end_status(last_error()))),
             }
         }
         reporter.report(ChannelEvent::Writable);
@@ -558,6 +568,16 @@ mod tests {
         far.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
         let socket = Socket(near.into_raw_socket() as SOCKET);
         (Channel::start(socket, |_| Ok(())).unwrap(), far)
+    }
+
+    #[test]
+    fn a_connection_the_other_end_dropped_is_a_close_and_other_failures_keep_their_code() {
+        for code in [WSAECONNRESET, WSAECONNABORTED, WSAEDISCON] {
+            assert_eq!(end_status(code), 0, "{code}");
+        }
+        for code in [-1, WSAEFAULT, WSASERVICE_NOT_FOUND] {
+            assert_eq!(end_status(code), code);
+        }
     }
 
     fn next_event(channel: &mut Channel) -> ChannelEvent {
