@@ -58,7 +58,7 @@ impl DeviceView {
     ) -> AnyElement {
         let devices = self.devices(cx);
         if devices.paired().is_none() || devices.is_authorization_blocked() {
-            return self.render_onboarding(cx);
+            return self.render_onboarding(window, cx);
         }
 
         let theme = *cx.theme();
@@ -84,7 +84,7 @@ impl DeviceView {
                     .h_full()
                     .overflow_y_scroll()
                     .px(theme.space(Space::ExtraLarge))
-                    .pt(window_top_inset(40., Space::ExtraLarge, &theme))
+                    .pt(window_top_inset(window, 40., Space::ExtraLarge, &theme))
                     .pb(theme.space(Space::ExtraLarge))
                     .child(
                         div()
@@ -99,7 +99,7 @@ impl DeviceView {
             .into_any_element()
     }
 
-    fn render_onboarding(&self, cx: &mut Context<Self>) -> AnyElement {
+    fn render_onboarding(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         div()
             .size_full()
@@ -107,7 +107,7 @@ impl DeviceView {
             .items_center()
             .justify_center()
             .px(theme.space(Space::ExtraLarge))
-            .pt(window_top_inset(36., Space::ExtraLarge, &theme))
+            .pt(window_top_inset(window, 36., Space::ExtraLarge, &theme))
             .pb(theme.space(Space::ExtraLarge))
             .child(
                 self.render_onboarding_card(cx)
@@ -209,7 +209,7 @@ impl DeviceView {
             .size_full()
             .flex()
             .flex_col()
-            .pt(window_top_inset(36., Space::Large, &theme))
+            .pt(window_top_inset(window, 36., Space::Large, &theme))
             .child(
                 div()
                     .flex()

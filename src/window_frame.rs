@@ -29,6 +29,11 @@ const BUTTON_SIZE: Pixels = px(24.);
 /// space above them, so a button sits evenly in the window's corner.
 const BUTTON_MARGIN: Pixels = px(6.);
 
+/// Whether the window draws its own title bar over the top of its content.
+pub(crate) fn draws_title_bar(window: &Window) -> bool {
+    matches!(window.window_decorations(), Decorations::Client { .. })
+}
+
 /// Redraws the view when something the frame depends on changes: whether the desktop
 /// decorates the window, whether the window is the active one, and where the desktop
 /// places window buttons.
