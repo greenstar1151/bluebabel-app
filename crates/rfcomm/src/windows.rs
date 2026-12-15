@@ -21,8 +21,8 @@ use windows_sys::Win32::Foundation::{ERROR_NO_MORE_ITEMS, GetLastError, HANDLE};
 use windows_sys::Win32::Networking::WinSock::{
     INVALID_SOCKET, LUP_FLUSHCACHE, LUP_RETURN_BLOB, SD_BOTH, SOCK_STREAM, SOCKET, WSA_E_NO_MORE,
     WSADATA, WSAEFAULT, WSAENOMORE, WSAGetLastError, WSALookupServiceBeginW, WSALookupServiceEnd,
-    WSALookupServiceNextW, WSAQUERYSETW, WSAStartup, closesocket, connect, recv, send, shutdown,
-    socket,
+    WSALookupServiceNextW, WSAQUERYSETW, WSASERVICE_NOT_FOUND, WSAStartup, closesocket, connect,
+    recv, send, shutdown, socket,
 };
 use windows_sys::core::GUID;
 
@@ -207,11 +207,21 @@ fn discover(address: u64) -> Result<ServiceDiscovery, Error> {
     };
     // A Device ID record need not name L2CAP, and then the first query leaves it out.
     if !records.has_pnp_record() {
-        let flags = match source {
-            DiscoverySource::Fresh => LUP_FLUSHCACHE,
-            DiscoverySource::CachedAfterTimeout => 0,
-        };
-        let _ = lookup(&context, PNP_INFORMATION, flags, &mut records);
+        match source {
+            DiscoverySource::Fresh => {
+                match lookup(&context, PNP_INFORMATION, LUP_FLUSHCACHE, &mut records) {
+                    // The device answered a moment ago, so this is a device without the
+                    // record.
+                    Ok(()) | Err(WSASERVICE_NOT_FOUND) => {}
+                    // Records that lack an answer the device did not give are not what
+                    // the device has.
+                    Err(code) => return Err(Error::ReadServices(code)),
+                }
+            }
+            DiscoverySource::CachedAfterTimeout => {
+                let _ = lookup(&context, PNP_INFORMATION, 0, &mut records);
+            }
+        }
     }
     Ok(ServiceDiscovery {
         source,
