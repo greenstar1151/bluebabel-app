@@ -10,7 +10,8 @@ use std::sync::mpsc::{self, Receiver, Sender, TryRecvError};
 use uuid::Uuid;
 
 use super::{
-    BluetoothAuthorization, ChannelEvent, DiscoverySource, Error, PairedDevice, ServiceDiscovery,
+    BluetoothAuthorization, ChannelEvent, ChannelState, DiscoverySource, Error, OutputState,
+    PairedDevice, ServiceDiscovery, parse_address,
 };
 
 unsafe extern "C" {
@@ -202,32 +203,6 @@ unsafe extern "C" fn discovery_done(context: *mut c_void, stage: c_int, status: 
     let _ = activity.try_send(());
 }
 
-#[derive(PartialEq, Eq)]
-enum ChannelState {
-    Opening,
-    Ready,
-    Writing,
-    Closed,
-}
-
-#[derive(Clone, Copy)]
-enum OutputState {
-    Idle,
-    Pending,
-    Closed(i32),
-}
-
-impl OutputState {
-    fn flush(self) -> io::Result<()> {
-        match self {
-            Self::Idle => Ok(()),
-            Self::Pending => Err(io::ErrorKind::WouldBlock.into()),
-            Self::Closed(0) => Err(io::ErrorKind::BrokenPipe.into()),
-            Self::Closed(status) => Err(io::Error::other(Error::Platform(status))),
-        }
-    }
-}
-
 struct ChannelCallbacks {
     events: Sender<ChannelEvent>,
     activity: async_channel::Sender<()>,
@@ -393,27 +368,9 @@ fn check_main_thread() -> Result<(), Error> {
 }
 
 fn native_address(address: &str) -> Result<CString, Error> {
-    let bytes = address.as_bytes();
-    if bytes.len() != 17 {
-        return Err(Error::InvalidAddress);
-    }
-    let separator = bytes[2];
-    if !matches!(separator, b':' | b'-') {
-        return Err(Error::InvalidAddress);
-    }
-    let mut normalized = [b'-'; 17];
-    for (index, &byte) in bytes.iter().enumerate() {
-        if index % 3 == 2 {
-            if byte != separator {
-                return Err(Error::InvalidAddress);
-            }
-        } else if byte.is_ascii_hexdigit() {
-            normalized[index] = byte.to_ascii_uppercase();
-        } else {
-            return Err(Error::InvalidAddress);
-        }
-    }
-    CString::new(normalized).map_err(|_| Error::InvalidAddress)
+    let [a, b, c, d, e, f] = parse_address(address)?;
+    CString::new(format!("{a:02X}-{b:02X}-{c:02X}-{d:02X}-{e:02X}-{f:02X}"))
+        .map_err(|_| Error::InvalidAddress)
 }
 
 #[cfg(test)]
