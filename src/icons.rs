@@ -21,11 +21,15 @@ pub(crate) enum Icon {
     Alert,
     ChevronRight,
     ChevronDown,
+    WindowMinimize,
+    WindowMaximize,
+    WindowRestore,
+    WindowClose,
 }
 
 impl Icon {
     #[cfg(test)]
-    const ALL: [Self; 14] = [
+    const ALL: [Self; 18] = [
         Self::Headphones,
         Self::Speaker,
         Self::Device,
@@ -40,6 +44,10 @@ impl Icon {
         Self::Alert,
         Self::ChevronRight,
         Self::ChevronDown,
+        Self::WindowMinimize,
+        Self::WindowMaximize,
+        Self::WindowRestore,
+        Self::WindowClose,
     ];
 
     fn path(self) -> &'static str {
@@ -58,6 +66,10 @@ impl Icon {
             Self::Alert => "icons/alert.svg",
             Self::ChevronRight => "icons/chevron-right.svg",
             Self::ChevronDown => "icons/chevron-down.svg",
+            Self::WindowMinimize => "icons/window-minimize.svg",
+            Self::WindowMaximize => "icons/window-maximize.svg",
+            Self::WindowRestore => "icons/window-restore.svg",
+            Self::WindowClose => "icons/window-close.svg",
         }
     }
 
@@ -95,6 +107,10 @@ impl AssetSource for Assets {
                 "icons/alert.svg".into(),
                 "icons/chevron-right.svg".into(),
                 "icons/chevron-down.svg".into(),
+                "icons/window-minimize.svg".into(),
+                "icons/window-maximize.svg".into(),
+                "icons/window-restore.svg".into(),
+                "icons/window-close.svg".into(),
             ])
         } else {
             Ok(Vec::new())
@@ -189,6 +205,28 @@ pub(crate) fn svg_markup(path: &str) -> Option<&'static str> {
         "icons/chevron-down.svg" => Some(concat!(
             r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"##,
             r##"<path d="m6 9 6 6 6-6"/>"##,
+            r##"</svg>"##
+        )),
+        "icons/window-minimize.svg" => Some(concat!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"##,
+            r##"<path d="M6 16h12"/>"##,
+            r##"</svg>"##
+        )),
+        "icons/window-maximize.svg" => Some(concat!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"##,
+            r##"<rect width="11" height="11" x="6.5" y="6.5" rx="1.5"/>"##,
+            r##"</svg>"##
+        )),
+        "icons/window-restore.svg" => Some(concat!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"##,
+            r##"<rect width="9" height="9" x="6" y="9" rx="1.5"/>"##,
+            r##"<path d="M9.5 6h7A1.5 1.5 0 0 1 18 7.5v7"/>"##,
+            r##"</svg>"##
+        )),
+        "icons/window-close.svg" => Some(concat!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"##,
+            r##"<path d="m6.5 6.5 11 11"/>"##,
+            r##"<path d="m17.5 6.5-11 11"/>"##,
             r##"</svg>"##
         )),
         _ => None,

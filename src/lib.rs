@@ -17,6 +17,7 @@ mod snapshot;
 pub mod trace;
 #[cfg(target_os = "windows")]
 mod tray;
+mod window_frame;
 
 use std::error::Error;
 use std::ffi::OsString;
@@ -86,6 +87,7 @@ impl DeviceView {
         .detach();
         cx.on_focus_lost(window, |view, window, cx| view.focus.focus(window, cx))
             .detach();
+        window_frame::observe(window, cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
         #[cfg(bluetooth)]
@@ -449,11 +451,7 @@ impl DeviceView {
 }
 
 impl Render for DeviceView {
-    fn render(
-        &mut self,
-        #[cfg_attr(not(bluetooth), allow(unused_variables))] window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         #[cfg(status_item)]
         if let Layout::Popover { max_height, .. } = self.layout {
             return self.render_popover(max_height, window, cx);
@@ -475,7 +473,6 @@ impl Render for DeviceView {
             .id("device-window")
             .track_focus(&self.focus)
             .size_full()
-            .bg(palette.background)
             .text_color(palette.on_surface);
 
         #[cfg(bluetooth)]
@@ -490,7 +487,7 @@ impl Render for DeviceView {
                 }
             }));
 
-        root.child(body).into_any_element()
+        window_frame::frame(root.child(body), window, cx)
     }
 }
 
