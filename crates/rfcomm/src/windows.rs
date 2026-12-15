@@ -96,7 +96,7 @@ fn paired_device(info: &BLUETOOTH_DEVICE_INFO) -> PairedDevice {
 fn format_address(address: u64, separator: char) -> String {
     let [_, _, a, b, c, d, e, f] = address.to_be_bytes();
     format!(
-        "{a:02x}{separator}{b:02x}{separator}{c:02x}{separator}{d:02x}{separator}{e:02x}{separator}{f:02x}"
+        "{a:02X}{separator}{b:02X}{separator}{c:02X}{separator}{d:02X}{separator}{e:02X}{separator}{f:02X}"
     )
 }
 
@@ -187,7 +187,7 @@ impl Discovery {
 
 fn discover(address: u64) -> Result<ServiceDiscovery, Error> {
     // The form in which Winsock writes a Bluetooth address.
-    let context: Vec<u16> = format!("({})", format_address(address, ':').to_uppercase())
+    let context: Vec<u16> = format!("({})", format_address(address, ':'))
         .encode_utf16()
         .chain([0])
         .collect();
@@ -540,8 +540,8 @@ mod tests {
     fn addresses_keep_their_byte_order_in_both_directions() {
         let number = address_number("0a-1B-2c-3D-4e-5F").unwrap();
         assert_eq!(number, 0x0a1b_2c3d_4e5f);
-        assert_eq!(format_address(number, '-'), "0a-1b-2c-3d-4e-5f");
-        assert_eq!(format_address(number, ':'), "0a:1b:2c:3d:4e:5f");
+        assert_eq!(format_address(number, '-'), "0A-1B-2C-3D-4E-5F");
+        assert_eq!(format_address(number, ':'), "0A:1B:2C:3D:4E:5F");
     }
 
     #[test]
