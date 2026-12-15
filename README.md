@@ -6,7 +6,7 @@ Support for a device family comes from a plugin. A plugin’s manifest describes
 
 ## Run the desktop preview
 
-The preview runs without a headset or a Bluetooth connection. It matches the recorded device's service UUID and PnP ID against the built-in plugins, replays the captured bytes through the selected engine, and displays the model name, battery readings, and noise mode the engine reports.
+On macOS and Linux, running the executable from source opens a preview that needs no headset or Bluetooth connection. It matches the recorded device's service UUID and PnP ID against the built-in plugins, replays the captured bytes through the selected engine, and displays the model name, battery readings, and noise mode the engine reports.
 
 To build from source, install Rust with [rustup](https://rustup.rs/).
 
@@ -17,6 +17,8 @@ To build from source, install Rust with [rustup](https://rustup.rs/).
 ```sh
 cargo run --locked
 ```
+
+On Windows the same command starts the app with your paired devices instead. See [Connect a headset on Windows](#connect-a-headset-on-windows).
 
 ## Connect a headset on macOS
 
@@ -29,7 +31,19 @@ open target/BlueBabel.app
 
 BlueBabel adds an icon to the menu bar. Click the icon for a popover that shows one headset’s connection, battery and noise control, with your other audio devices listed below it. Until BlueBabel has access to Bluetooth, starting it also opens its window, which asks for that access. After that it starts in the menu bar alone; to open the window, click **Open BlueBabel** in the popover or open the app again. Closing the window leaves BlueBabel running in the menu bar, and the Dock shows it only while the window is open. To quit, click **Quit** in the popover or press ⌘Q in the window.
 
-Choose a headset from the paired-device list and click **Connect**. BlueBabel connects to a headset only when you ask, and keeps that connection open with the window and the popover closed until you disconnect or quit. It checks for a compatible device plugin when you connect. Battery levels and listening mode reflect what the headset reports. While a mode change is pending, BlueBabel keeps showing the last reported mode and then shows the request’s outcome.
+## Connect a headset on Windows
+
+Pair your headset in Settings, then run the app.
+
+```sh
+cargo run --locked
+```
+
+BlueBabel opens a window that lists your paired devices. Closing the window quits BlueBabel, which ends its connection to a headset.
+
+## Use a headset
+
+Choose a headset from the paired-device list and click **Connect**. BlueBabel connects to a headset only when you ask, and keeps that connection open until you disconnect or quit. On macOS the connection stays open with the window and the popover closed. BlueBabel checks for a compatible device plugin when you connect. Battery levels and listening mode reflect what the headset reports. While a mode change is pending, BlueBabel keeps showing the last reported mode and then shows the request’s outcome.
 
 ## Record a session
 
@@ -39,9 +53,15 @@ To keep a trace of each connection, start the app with `--trace-sessions` and th
 open target/BlueBabel.app --args --trace-sessions "$PWD/traces"
 ```
 
+On Windows, pass the option to the executable.
+
+```powershell
+cargo run --locked -- --trace-sessions "$PWD\traces"
+```
+
 Each connection that reaches a device plugin writes one JSON Lines file to that directory, named after the plugin, the model and the start time. The first line names the plugin, the model and the discovery facts that selected it. Every other line holds one input the engine received, the milliseconds elapsed since the first input, and the effects the engine returned. This is the record the specification asks for under [deterministic replay](spec/0.2/conformance.md#failure-and-replay). Delivering the same inputs to the same engine must reproduce the effects, and [`Trace::replay`](src/trace.rs) checks a trace against the registered plugins.
 
-A trace leaves out the headset's Bluetooth address and name, and only your user account can read the file. It does hold every byte exchanged with the headset, and a headset can report identifiers such as its serial number in those bytes, so check a trace before you share it. If the trace file cannot be created, the connection does not start.
+A trace leaves out the headset's Bluetooth address and name. On macOS only your user account can read the file, and on Windows the file takes the access rules of its directory. A trace does hold every byte exchanged with the headset, and a headset can report identifiers such as its serial number in those bytes, so check a trace before you share it. If the trace file cannot be created, the connection does not start.
 
 ## License
 

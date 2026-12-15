@@ -1,9 +1,9 @@
-#[cfg(target_os = "macos")]
+#[cfg(bluetooth)]
 mod devices;
 mod icons;
-#[cfg(target_os = "macos")]
+#[cfg(bluetooth)]
 mod live;
-#[cfg(target_os = "macos")]
+#[cfg(bluetooth)]
 mod live_controls;
 #[cfg(target_os = "macos")]
 mod menu_bar;
@@ -26,7 +26,7 @@ use bluebabel_ui::{
     ActiveTheme, Battery, BatteryRow, ButtonGroup, ControlSize, Segment, SegmentWidth, Space,
     Surface, Text, TextWeight, Theme,
 };
-#[cfg(target_os = "macos")]
+#[cfg(bluetooth)]
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use icons::{Icon, status_mark};
@@ -37,7 +37,7 @@ use registry::{Registration, Registry};
 const EXPERIMENTAL_WRITES: bool = false;
 pub use snapshot::{DeviceSnapshot, Recording};
 
-#[cfg(target_os = "macos")]
+#[cfg(bluetooth)]
 gpui_kit::actions!(
     bluebabel,
     [Quit, CloseWindow, RefreshDevices, CancelConnect]
@@ -47,18 +47,20 @@ struct DeviceView {
     recording: Option<DeviceSnapshot>,
     focus: FocusHandle,
     /// The app's devices. A window that previews a recording has none.
-    #[cfg(target_os = "macos")]
+    #[cfg(bluetooth)]
     devices: Option<Entity<devices::Devices>>,
-    #[cfg(target_os = "macos")]
+    #[cfg(bluetooth)]
     selected_address: Option<String>,
-    #[cfg(target_os = "macos")]
+    #[cfg(bluetooth)]
     show_other_devices: bool,
-    #[cfg(target_os = "macos")]
+    #[cfg(bluetooth)]
     layout: Layout,
 }
 
-/// The two surfaces that show the app's devices.
-#[cfg(target_os = "macos")]
+/// The two surfaces that show the app's devices. A popover hangs from a menu bar item,
+/// so only a shell that has one opens it.
+#[cfg(bluetooth)]
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 #[derive(Clone, Copy)]
 enum Layout {
     Window,
@@ -72,7 +74,7 @@ enum Layout {
 impl DeviceView {
     fn new(
         recording: Option<DeviceSnapshot>,
-        #[cfg(target_os = "macos")] devices: Option<Entity<devices::Devices>>,
+        #[cfg(bluetooth)] devices: Option<Entity<devices::Devices>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -84,7 +86,7 @@ impl DeviceView {
             .detach();
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        #[cfg(target_os = "macos")]
+        #[cfg(bluetooth)]
         if let Some(devices) = &devices {
             cx.observe(devices, |view, _, cx| {
                 view.sync_selection(cx);
@@ -92,20 +94,20 @@ impl DeviceView {
             })
             .detach();
         }
-        #[cfg_attr(not(target_os = "macos"), allow(unused_mut))]
+        #[cfg_attr(not(bluetooth), allow(unused_mut))]
         let mut view = DeviceView {
             recording,
             focus,
-            #[cfg(target_os = "macos")]
+            #[cfg(bluetooth)]
             devices,
-            #[cfg(target_os = "macos")]
+            #[cfg(bluetooth)]
             selected_address: None,
-            #[cfg(target_os = "macos")]
+            #[cfg(bluetooth)]
             show_other_devices: false,
-            #[cfg(target_os = "macos")]
+            #[cfg(bluetooth)]
             layout: Layout::Window,
         };
-        #[cfg(target_os = "macos")]
+        #[cfg(bluetooth)]
         view.sync_selection(cx);
         view
     }
@@ -271,17 +273,17 @@ impl DeviceView {
         &self,
         device: &DeviceSnapshot,
         stale: bool,
-        #[cfg(target_os = "macos")] address: Option<&str>,
+        #[cfg(bluetooth)] address: Option<&str>,
         narrow: bool,
         cx: &mut Context<Self>,
     ) -> NoiseParts {
         let options = &device.noise.options;
         let available = device.noise.availability == Availability::Available && !options.is_empty();
 
-        #[cfg(target_os = "macos")]
+        #[cfg(bluetooth)]
         let (can_write, group_disabled, trailing_mark) =
             self.noise_interaction(device, stale, address, cx);
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(bluetooth))]
         let (can_write, group_disabled, trailing_mark): (bool, bool, Option<AnyElement>) = {
             let palette = cx.theme().palette();
             (
@@ -329,7 +331,7 @@ impl DeviceView {
                 .selected(device.noise.current.clone())
                 .disabled(group_disabled);
             let group = if in_rows { group.columns(2) } else { group };
-            #[cfg(target_os = "macos")]
+            #[cfg(bluetooth)]
             let group = group.when(can_write, |group| {
                 group.on_change(cx.listener(|view, id: &String, window, cx| {
                     view.request_noise_mode(id, window, cx);
@@ -355,14 +357,14 @@ impl DeviceView {
         &self,
         device: &DeviceSnapshot,
         stale: bool,
-        #[cfg(target_os = "macos")] address: Option<&str>,
+        #[cfg(bluetooth)] address: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Surface {
         let theme = *cx.theme();
         let noise = self.noise_parts(
             device,
             stale,
-            #[cfg(target_os = "macos")]
+            #[cfg(bluetooth)]
             address,
             false,
             cx,
@@ -411,7 +413,7 @@ impl DeviceView {
             self.render_noise_card(
                 device,
                 false,
-                #[cfg(target_os = "macos")]
+                #[cfg(bluetooth)]
                 None,
                 cx,
             )
@@ -419,11 +421,7 @@ impl DeviceView {
         let firmware = snapshot
             .as_ref()
             .and_then(|device| self.render_firmware_footnote(device));
-        let top_inset = if cfg!(target_os = "macos") {
-            px(40.)
-        } else {
-            theme.space(Space::ExtraLarge)
-        };
+        let top_inset = window_top_inset(40., Space::ExtraLarge, &theme);
 
         div()
             .id("preview-scroll")
@@ -451,7 +449,7 @@ impl DeviceView {
 impl Render for DeviceView {
     fn render(
         &mut self,
-        #[cfg_attr(not(target_os = "macos"), allow(unused_variables))] window: &mut Window,
+        #[cfg_attr(not(bluetooth), allow(unused_variables))] window: &mut Window,
         cx: &mut Context<Self>,
     ) -> impl IntoElement {
         #[cfg(target_os = "macos")]
@@ -462,13 +460,13 @@ impl Render for DeviceView {
         let theme = *cx.theme();
         let palette = theme.palette();
 
-        #[cfg(target_os = "macos")]
+        #[cfg(bluetooth)]
         let body = if self.devices.is_some() {
             self.render_live_workspace(window, cx)
         } else {
             self.render_preview_body(cx)
         };
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(bluetooth))]
         let body = self.render_preview_body(cx);
 
         let root = div()
@@ -478,7 +476,7 @@ impl Render for DeviceView {
             .bg(palette.background)
             .text_color(palette.on_surface);
 
-        #[cfg(target_os = "macos")]
+        #[cfg(bluetooth)]
         let root = root
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_action(cx.listener(|view, _: &RefreshDevices, _, cx| {
@@ -491,6 +489,18 @@ impl Render for DeviceView {
             }));
 
         root.child(body).into_any_element()
+    }
+}
+
+/// The space a window leaves above its content. The macOS window draws its content
+/// under a transparent title bar, so the content clears the window's controls by
+/// `under_title_bar`. Elsewhere the system draws the title bar above the content,
+/// which then keeps the distance `otherwise`.
+fn window_top_inset(under_title_bar: f32, otherwise: Space, theme: &Theme) -> Pixels {
+    if cfg!(target_os = "macos") {
+        px(under_title_bar)
+    } else {
+        theme.space(otherwise)
     }
 }
 
@@ -558,7 +568,30 @@ impl Options {
     }
 }
 
-/// Opens the device window. The standalone executable previews a recorded session.
+/// Whether this launch connects to headsets. macOS gives Bluetooth access to an app
+/// bundle, so an executable started outside one cannot connect.
+#[cfg(target_os = "macos")]
+fn connects_to_devices() -> bool {
+    objc2_foundation::NSBundle::mainBundle()
+        .bundleIdentifier()
+        .is_some_and(|id| id.to_string() == "dev.bluebabel.app")
+}
+
+#[cfg(not(target_os = "macos"))]
+fn connects_to_devices() -> bool {
+    cfg!(bluetooth)
+}
+
+/// Why a launch that cannot connect to headsets has no session to trace.
+const NO_LIVE_SESSIONS: &str = if cfg!(target_os = "macos") {
+    "--trace-sessions records live connections, which need the macOS app bundle"
+} else {
+    "--trace-sessions records live connections, which are not available on this platform"
+};
+
+/// Starts the app. A launch that connects to headsets shows the paired devices: from a
+/// menu bar item where the platform has one, and otherwise in a window that quits the
+/// app when it closes. Any other launch previews a recorded session in that window.
 pub fn run(
     plugins: &[Registration],
     recording: Recording<'_>,
@@ -572,17 +605,10 @@ pub fn run(
             let _ = writeln!(stderr, "{diagnostic}");
         }
     }
-    #[cfg(target_os = "macos")]
-    let bundled = objc2_foundation::NSBundle::mainBundle()
-        .bundleIdentifier()
-        .is_some_and(|id| id.to_string() == "dev.bluebabel.app");
-    #[cfg(not(target_os = "macos"))]
-    let bundled = false;
+    let live = connects_to_devices();
     if let Some(directory) = &options.trace_directory {
-        if !bundled {
-            return Err(
-                "--trace-sessions records live connections, which need the macOS app bundle".into(),
-            );
+        if !live {
+            return Err(NO_LIVE_SESSIONS.into());
         }
         std::fs::create_dir_all(directory).map_err(|error| {
             format!(
@@ -591,11 +617,9 @@ pub fn run(
             )
         })?;
     }
-    #[cfg(target_os = "macos")]
+    #[cfg(bluetooth)]
     let trace_directory = options.trace_directory;
-    let recording = (!bundled)
-        .then(|| recording.replay(&registry))
-        .transpose()?;
+    let recording = (!live).then(|| recording.replay(&registry)).transpose()?;
     let application = gpui_kit::application().with_assets(icons::Assets);
     // Opening the app again, from the Finder or the Dock, brings its window back.
     #[cfg(target_os = "macos")]
@@ -607,16 +631,16 @@ pub fn run(
     application.run(move |cx| {
         gpui_kit::init(cx);
         bluebabel_ui::init(cx.window_appearance(), cx);
-        #[cfg(target_os = "macos")]
+        #[cfg(bluetooth)]
         register_window_commands(cx);
-        #[cfg(target_os = "macos")]
-        if bundled {
+        #[cfg(bluetooth)]
+        let devices = live.then(|| {
             let authorization = bluebabel_rfcomm::bluetooth_authorization();
             let mut live = live::Live::new(registry);
             if let Some(directory) = trace_directory {
                 live.record_traces(directory);
             }
-            let devices = cx.new(|cx| {
+            cx.new(|cx| {
                 let mut devices = devices::Devices::new(live, authorization);
                 // Listing prompts for Bluetooth access, so it waits for the user to ask
                 // unless access is already granted.
@@ -624,7 +648,11 @@ pub fn run(
                     devices.load_paired(cx);
                 }
                 devices
-            });
+            })
+        });
+        #[cfg(target_os = "macos")]
+        if let Some(devices) = devices {
+            let authorization = bluebabel_rfcomm::bluetooth_authorization();
             shell::install(devices, cx);
             if shell::opens_window_at_launch(authorization) {
                 shell::show_window(cx);
@@ -637,8 +665,8 @@ pub fn run(
         }
         open_device_window(
             recording,
-            #[cfg(target_os = "macos")]
-            None,
+            #[cfg(bluetooth)]
+            devices,
             cx,
         );
         cx.on_window_closed(|cx, _| {
@@ -655,26 +683,24 @@ pub fn run(
 /// Opens the window that shows the app's devices, or a recorded session without them.
 fn open_device_window(
     recording: Option<DeviceSnapshot>,
-    #[cfg(target_os = "macos")] devices: Option<Entity<devices::Devices>>,
+    #[cfg(bluetooth)] devices: Option<Entity<devices::Devices>>,
     cx: &mut App,
 ) -> AnyWindowHandle {
     #[cfg(target_os = "macos")]
-    let (titlebar, live) = (
-        TitlebarOptions {
-            title: Some("BlueBabel".into()),
-            appears_transparent: true,
-            traffic_light_position: Some(point(px(16.), px(14.))),
-        },
-        devices.is_some(),
-    );
+    let titlebar = TitlebarOptions {
+        title: Some("BlueBabel".into()),
+        appears_transparent: true,
+        traffic_light_position: Some(point(px(16.), px(14.))),
+    };
     #[cfg(not(target_os = "macos"))]
-    let (titlebar, live) = (
-        TitlebarOptions {
-            title: Some("BlueBabel".into()),
-            ..Default::default()
-        },
-        false,
-    );
+    let titlebar = TitlebarOptions {
+        title: Some("BlueBabel".into()),
+        ..Default::default()
+    };
+    #[cfg(bluetooth)]
+    let live = devices.is_some();
+    #[cfg(not(bluetooth))]
+    let live = false;
     let (default_size, min_size) = if live {
         (size(px(760.), px(540.)), size(px(620.), px(400.)))
     } else {
@@ -694,7 +720,7 @@ fn open_device_window(
         cx.new(|cx| {
             DeviceView::new(
                 recording,
-                #[cfg(target_os = "macos")]
+                #[cfg(bluetooth)]
                 devices,
                 window,
                 cx,
@@ -705,25 +731,47 @@ fn open_device_window(
     window
 }
 
-#[cfg(target_os = "macos")]
+/// The keys that close the window and refresh its devices. Shortcuts take Command on
+/// macOS and Control elsewhere.
+#[cfg(bluetooth)]
+const CLOSE_WINDOW_KEY: &str = if cfg!(target_os = "macos") {
+    "cmd-w"
+} else {
+    "ctrl-w"
+};
+#[cfg(bluetooth)]
+const REFRESH_DEVICES_KEY: &str = if cfg!(target_os = "macos") {
+    "cmd-r"
+} else {
+    "ctrl-r"
+};
+
+#[cfg(bluetooth)]
 fn register_window_commands(cx: &mut App) {
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.bind_keys([
-        KeyBinding::new("cmd-q", Quit, None),
-        KeyBinding::new("cmd-w", CloseWindow, None),
-        KeyBinding::new("cmd-r", RefreshDevices, None),
+        KeyBinding::new(CLOSE_WINDOW_KEY, CloseWindow, None),
+        KeyBinding::new(REFRESH_DEVICES_KEY, RefreshDevices, None),
         KeyBinding::new("escape", CancelConnect, None),
     ]);
-    cx.set_menus([
-        Menu::new("BlueBabel").items([MenuItem::action("Quit BlueBabel", Quit)]),
-        Menu::new("File").items([
-            MenuItem::action("Refresh Devices", RefreshDevices),
-            MenuItem::action("Close Window", CloseWindow),
-        ]),
-    ]);
+    // Only macOS gives an app a menu bar and a key that quits it. Elsewhere the app
+    // quits with its window.
+    #[cfg(target_os = "macos")]
+    {
+        cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
+        cx.set_menus([
+            Menu::new("BlueBabel").items([MenuItem::action("Quit BlueBabel", Quit)]),
+            Menu::new("File").items([
+                MenuItem::action("Refresh Devices", RefreshDevices),
+                MenuItem::action("Close Window", CloseWindow),
+            ]),
+        ]);
+    }
 }
 
 #[cfg(all(target_os = "macos", test))]
+mod popover_tests;
+#[cfg(all(bluetooth, test))]
 mod window_tests;
 
 #[cfg(test)]
