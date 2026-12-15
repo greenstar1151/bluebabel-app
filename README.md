@@ -12,7 +12,14 @@ To build from source, install Rust with [rustup](https://rustup.rs/).
 
 - On macOS, install the Xcode Command Line Tools.
 - On Windows, install the Visual Studio C++ build tools and Windows SDK.
-- On Linux, install your distribution’s packages for a C/C++ toolchain, `pkg-config`, and development files for Fontconfig, FreeType, Wayland, XCB, and libxkbcommon (including its X11 module).
+- On Linux, install your distribution’s packages for a C/C++ toolchain, `pkg-config`, and development files for Fontconfig, FreeType, Wayland, XCB, and libxkbcommon (including its X11 module). On Ubuntu:
+
+  ```sh
+  sudo apt-get install build-essential pkg-config libfontconfig-dev libfreetype-dev \
+    libwayland-dev libxcb1-dev libxkbcommon-dev libxkbcommon-x11-dev
+  ```
+
+  To run the app, you also need a Vulkan-capable graphics driver and the Vulkan loader library (on Ubuntu, `libvulkan1`, which desktop installations normally include).
 
 ```sh
 cargo run --locked
