@@ -24,6 +24,7 @@ use windows_sys::Win32::Networking::WinSock::{
     WSALookupServiceNextW, WSAQUERYSETW, WSASERVICE_NOT_FOUND, WSAStartup, closesocket, connect,
     recv, send, shutdown, socket,
 };
+use windows_sys::Win32::System::IO::CancelIoEx;
 use windows_sys::core::GUID;
 
 use super::sdp::{L2CAP, PNP_INFORMATION, Records};
@@ -469,10 +470,17 @@ impl Channel {
 impl Drop for Channel {
     fn drop(&mut self) {
         self.shared.closing.store(true, Ordering::Release);
-        // SAFETY: the socket stays open for as long as `shared` lives. This ends a read
-        // or a write that is waiting. A socket that is still connecting fails the call,
-        // and its thread then stops at the `closing` flag.
-        unsafe { shutdown(self.shared.socket.0, SD_BOTH) };
+        let socket = self.shared.socket.0;
+        // SAFETY: the socket stays open for as long as `shared` lives, and neither call
+        // takes anything else from this process.
+        unsafe {
+            // Disconnects, and fails every read or write that starts from here on.
+            shutdown(socket, SD_BOTH);
+            // Ends the call a thread is already waiting in, which a shutdown leaves
+            // waiting. That includes a connection still being made, whose thread also
+            // stops at the `closing` flag if the connection completes first.
+            CancelIoEx(socket as HANDLE, ptr::null());
+        }
     }
 }
 
@@ -642,5 +650,44 @@ mod tests {
         drop(channel);
         let mut byte = [0];
         assert_eq!(far.read(&mut byte).unwrap(), 0);
+    }
+
+    fn assert_released(shared: std::sync::Weak<Shared>) {
+        let deadline = Instant::now() + Duration::from_secs(10);
+        while shared.strong_count() > 0 {
+            assert!(Instant::now() < deadline, "a thread still holds the socket");
+            thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    #[test]
+    fn dropping_the_channel_releases_its_socket_while_the_other_end_stays_open() {
+        let (mut channel, far) = loopback();
+        assert_eq!(next_event(&mut channel), ChannelEvent::Opened);
+        // Let the reading thread reach the call it waits in.
+        thread::sleep(Duration::from_millis(100));
+        let shared = Arc::downgrade(&channel.shared);
+        drop(channel);
+        assert_released(shared);
+        drop(far);
+    }
+
+    #[test]
+    fn dropping_a_channel_that_is_still_connecting_releases_its_socket() {
+        winsock().unwrap();
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let near = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+        let socket = Socket(near.into_raw_socket() as SOCKET);
+        let (release, connected) = mpsc::channel::<()>();
+        // A connection that completes only after the channel is gone.
+        let channel = Channel::start(socket, move |_| {
+            let _ = connected.recv();
+            Ok(())
+        })
+        .unwrap();
+        let shared = Arc::downgrade(&channel.shared);
+        drop(channel);
+        drop(release);
+        assert_released(shared);
     }
 }

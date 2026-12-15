@@ -1,9 +1,10 @@
 //! Exercises the transport from a terminal, one step at a time.
 //!
 //! ```text
-//! probe list                           the paired devices; contacts none of them
-//! probe services <address>             the device's services and Device ID
-//! probe open <address> <channel> [s]   holds the channel open for s seconds (5)
+//! probe list                               the paired devices; contacts none of them
+//! probe services <address>                 the device's services and Device ID
+//! probe open <address> <channel> [s] [n]   holds the channel open for s seconds (5),
+//!                                          n times in a row (1)
 //! ```
 //!
 //! `services` and `open` connect to the device, which can move a headset's audio to
@@ -20,10 +21,11 @@ fn main() -> std::process::ExitCode {
     let outcome = match arguments[..] {
         ["list"] => probe::list(),
         ["services", address] => probe::services(address),
-        ["open", address, channel] => probe::open(address, channel, "5"),
-        ["open", address, channel, seconds] => probe::open(address, channel, seconds),
+        ["open", address, channel] => probe::open(address, channel, "5", "1"),
+        ["open", address, channel, seconds] => probe::open(address, channel, seconds, "1"),
+        ["open", address, channel, seconds, times] => probe::open(address, channel, seconds, times),
         _ => Err(
-            "usage: probe list | services <address> | open <address> <channel> [seconds]"
+            "usage: probe list | services <address> | open <address> <channel> [seconds] [times]"
                 .to_owned(),
         ),
     };
@@ -100,11 +102,17 @@ mod probe {
         Ok(())
     }
 
-    pub fn open(address: &str, channel: &str, seconds: &str) -> Result<(), String> {
-        let channel_id = channel.parse().map_err(|_| "the channel is a number")?;
-        let seconds: u64 = seconds
+    pub fn open(address: &str, channel: &str, seconds: &str, times: &str) -> Result<(), String> {
+        let channel = channel.parse().map_err(|_| "the channel is a number")?;
+        let seconds = seconds
             .parse()
             .map_err(|_| "the time is in whole seconds")?;
+        let times: u32 = times.parse().map_err(|_| "the count is a number")?;
+        // Each round opens the channel as soon as the one before has let go of it.
+        (0..times).try_for_each(|_| hold(address, channel, seconds))
+    }
+
+    fn hold(address: &str, channel_id: u8, seconds: u64) -> Result<(), String> {
         let started = Instant::now();
         let mut channel = Channel::open(address, channel_id).map_err(text)?;
         let mut deadline = None;
