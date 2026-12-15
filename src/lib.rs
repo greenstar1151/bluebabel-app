@@ -155,7 +155,11 @@ impl DeviceView {
                         .text_color(palette.on_accent_surface)
                         .px(theme.space(Space::Small))
                         .py(px(2.))
-                        .child(Text::label("Preview").weight(TextWeight::Medium)),
+                        .child(
+                            Text::label("Preview")
+                                .weight(TextWeight::Medium)
+                                .id("preview-mark"),
+                        ),
                 ),
         )
     }
