@@ -1,7 +1,12 @@
 //! The active tokens and appearance, and their conversion into GPUI values.
 
+use std::time::Duration;
+
 use bluebabel_ui_tokens::{ColorRoles, Tokens};
-use gpui::{App, Global, Hsla, Pixels, Rgba, WindowAppearance, px, rgb};
+use gpui::{App, Global, Hsla, Pixels, Rgba, WindowAppearance, px, rgb, transparent_black};
+use gpui_base::{
+    ScrollbarEntrance, ScrollbarMode, ScrollbarMotion, ScrollbarStyles, ScrollbarTheme,
+};
 
 /// Which set of colour roles is active.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
@@ -167,6 +172,9 @@ impl Theme {
     /// from them and set it, at startup in place of [`init`] or at any later
     /// time. Windows are redrawn only when `theme` differs from the
     /// installed one.
+    ///
+    /// Setting a theme also writes its scrollbar tokens into gpui-base's
+    /// theme, which is where gpui-base's scrollbar reads its timings.
     pub fn set(theme: Theme, cx: &mut App) {
         if !cx.has_global::<Theme>() {
             crate::feedback::register(cx);
@@ -175,6 +183,7 @@ impl Theme {
             return;
         }
         cx.set_global(theme);
+        project_scrollbar(&theme, cx);
         cx.refresh_windows();
     }
 
@@ -281,6 +290,66 @@ pub fn mix(from: Hsla, to: Hsla, t: f32) -> Hsla {
     let (a, b) = (Rgba::from(from), Rgba::from(to));
     let lerp = |a: f32, b: f32| a + (b - a) * t;
     Rgba { r: lerp(a.r, b.r), g: lerp(a.g, b.g), b: lerp(a.b, b.b), a: lerp(a.a, b.a) }.into()
+}
+
+/// Builds the gpui-base scrollbar timing projected from `theme`.
+pub(crate) fn scrollbar_motion(theme: &Theme) -> ScrollbarMotion {
+    let s = theme.tokens.scrollbar;
+    ScrollbarMotion::default()
+        .with_idle(Duration::from_millis(s.idle_ms))
+        .with_enter(Duration::from_millis(s.enter_ms))
+        .with_exit(Duration::from_millis(s.exit_ms))
+        .with_expand(Duration::from_millis(s.expand_ms))
+        .with_entrance(ScrollbarEntrance::Fade)
+        .with_thumb_hover_entrance(ScrollbarEntrance::Fade)
+}
+
+/// Builds the gpui-base scrollbar paint styles projected from `theme`.
+pub(crate) fn scrollbar_styles(theme: &Theme) -> ScrollbarStyles {
+    let s = theme.tokens.scrollbar;
+    let ink = theme.palette().on_surface;
+    let clear = transparent_black();
+    // gpui-base clamps the thumb radius to half its painted thickness on every
+    // frame, so passing at least the widest thickness keeps full pill rounding
+    // across resting, hovered, dragged and animating widths.
+    let full_radius = px(s.thumb_width.max(s.thumb_active_width));
+    let inset = px(s.thumb_inset);
+    let min_length = px(s.min_thumb_length);
+    ScrollbarStyles::default()
+        .track(|track| track.width(px(s.track_width)).bg(clear).border_color(clear))
+        .track_hover(|track| track.bg(clear).border_color(clear))
+        .track_active(|track| track.bg(clear).border_color(clear))
+        .thumb(|thumb| {
+            thumb
+                .bg(ink.opacity(s.thumb_opacity))
+                .width(px(s.thumb_width))
+                .inset(inset)
+                .radius(full_radius)
+                .min_length(min_length)
+        })
+        .thumb_hover(|thumb| {
+            thumb
+                .bg(ink.opacity(s.thumb_hover_opacity))
+                .width(px(s.thumb_active_width))
+                .inset(inset)
+                .radius(full_radius)
+                .min_length(min_length)
+        })
+        .thumb_active(|thumb| {
+            thumb
+                .bg(ink.opacity(s.thumb_active_opacity))
+                .width(px(s.thumb_active_width))
+                .inset(inset)
+                .radius(full_radius)
+                .min_length(min_length)
+        })
+}
+
+fn project_scrollbar(theme: &Theme, cx: &mut App) {
+    gpui_base::Theme::global_mut(cx).scrollbar = ScrollbarTheme::new()
+        .with_mode(ScrollbarMode::Hover)
+        .with_motion(scrollbar_motion(theme))
+        .with_styles(scrollbar_styles(theme));
 }
 
 /// Installs the default tokens with the given appearance.
@@ -448,5 +517,38 @@ mod tests {
         assert!(close(mix(color(0x202020), color(0xad3026), 0.5), color(0x662823)));
         let clear = hsla(0.0, 0.0, 0.0, 0.0);
         assert!((mix(clear, black, 0.25).a - 0.25).abs() < 1e-3);
+    }
+
+    #[gpui::test]
+    fn setting_a_theme_projects_scrollbar_defaults_to_base(cx: &mut gpui::TestAppContext) {
+        cx.update(|cx| {
+            init(Appearance::Light, cx);
+            let base = gpui_base::Theme::global(cx);
+            assert_eq!(base.scrollbar.mode(), ScrollbarMode::Hover);
+            assert_eq!(
+                base.scrollbar.motion().idle(),
+                Duration::from_millis(Tokens::DEFAULT.scrollbar.idle_ms)
+            );
+            assert_eq!(
+                base.scrollbar.motion().enter(),
+                Duration::from_millis(Tokens::DEFAULT.scrollbar.enter_ms)
+            );
+            assert_eq!(
+                base.scrollbar.motion().exit(),
+                Duration::from_millis(Tokens::DEFAULT.scrollbar.exit_ms)
+            );
+            assert_eq!(
+                base.scrollbar.motion().expand(),
+                Duration::from_millis(Tokens::DEFAULT.scrollbar.expand_ms)
+            );
+
+            let mut custom = Tokens::DEFAULT;
+            custom.scrollbar.idle_ms = 900;
+            Theme::set(Theme { tokens: custom, appearance: Appearance::Dark }, cx);
+            assert_eq!(
+                gpui_base::Theme::global(cx).scrollbar.motion().idle(),
+                Duration::from_millis(900)
+            );
+        });
     }
 }

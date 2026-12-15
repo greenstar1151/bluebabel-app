@@ -58,6 +58,7 @@ mod loading_indicator;
 mod menu;
 mod motion;
 mod popover;
+mod scroll_area;
 mod search_field;
 mod select;
 mod setting_row;
@@ -84,6 +85,7 @@ pub use list_item::ListItem;
 pub use loading_indicator::{IndicatorSize, LoadingIndicator};
 pub use menu::{Menu, MenuItem};
 pub use popover::Popover;
+pub use scroll_area::ScrollArea;
 pub use search_field::{SearchEvent, SearchField, SearchState};
 pub use select::{Select, SelectOption};
 pub use setting_row::SettingRow;
@@ -101,22 +103,26 @@ pub use virtual_list::VirtualList;
 
 /// The names an application needs to build an interface from the components.
 ///
-/// GPUI exports elements named `Text` and `Surface` of its own. A module that
-/// glob-imports both GPUI and this prelude must import those two by name,
-/// which takes precedence over either glob:
+/// GPUI also exports `Menu`, `MenuItem`, `Surface` and `Text`. When using
+/// both glob imports, explicitly import the component names the module uses.
 ///
-/// ```ignore
+/// ```rust
 /// use bluebabel_ui::prelude::*;
-/// use bluebabel_ui::{Surface, Text};
+/// use bluebabel_ui::{Menu, MenuItem, Surface, Text};
 /// use gpui::*;
+///
+/// let menu = Menu::new("actions", "Actions").item(MenuItem::new("refresh", "Refresh"));
+/// let panel = Surface::new()
+///     .child(Text::title("Devices"))
+///     .child(Toolbar::new("commands", "Device commands").child(menu));
 /// ```
 pub mod prelude {
     pub use crate::{
         ActiveTheme, Appearance, Battery, BatteryReading, BatteryResolution, BatteryRow, Button,
         ButtonGroup, ButtonVariant, ConfirmDialog, ControlSize, FilterChip, IndicatorSize,
-        ListItem, LoadingIndicator, Menu, MenuItem, Popover, Radius, SearchEvent, SearchField,
-        SearchState, Segment, SegmentWidth, Select, SelectOption, SettingRow, Slider, Snackbar,
-        Space, SplitButton, Surface, Switch, Text, TextRole, TextWeight, Theme, Toolbar, Tooltip,
-        VirtualList,
+        ListItem, LoadingIndicator, Menu, MenuItem, Popover, Radius, ScrollArea, SearchEvent,
+        SearchField, SearchState, Segment, SegmentWidth, Select, SelectOption, SettingRow, Slider,
+        Snackbar, Space, SplitButton, Surface, Switch, Text, TextRole, TextWeight, Theme, Toolbar,
+        Tooltip, VirtualList,
     };
 }

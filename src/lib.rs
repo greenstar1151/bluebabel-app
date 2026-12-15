@@ -26,8 +26,8 @@ use std::path::PathBuf;
 
 use bluebabel_device_contract::{Availability, Component, PlacementState, Restriction};
 use bluebabel_ui::{
-    ActiveTheme, Battery, BatteryRow, ButtonGroup, ControlSize, Segment, SegmentWidth, Space,
-    Surface, Text, TextWeight, Theme,
+    ActiveTheme, Battery, BatteryRow, ButtonGroup, ControlSize, ScrollArea, Segment, SegmentWidth,
+    Space, Surface, Text, TextWeight, Theme,
 };
 #[cfg(bluetooth)]
 use gpui_kit::prelude::FluentBuilder as _;
@@ -155,7 +155,11 @@ impl DeviceView {
                         .text_color(palette.on_accent_surface)
                         .px(theme.space(Space::Small))
                         .py(px(2.))
-                        .child(Text::label("Preview").weight(TextWeight::Medium)),
+                        .child(
+                            Text::label("Preview")
+                                .weight(TextWeight::Medium)
+                                .id("preview-mark"),
+                        ),
                 ),
         )
     }
@@ -425,15 +429,9 @@ impl DeviceView {
         let firmware = snapshot
             .as_ref()
             .and_then(|device| self.render_firmware_footnote(device));
-        let top_inset = window_top_inset(window, 40., Space::ExtraLarge, &theme);
 
-        div()
-            .id("preview-scroll")
+        window_pane("preview-scroll", window, &theme)
             .size_full()
-            .overflow_y_scroll()
-            .px(theme.space(Space::ExtraLarge))
-            .pt(top_inset)
-            .pb(theme.space(Space::ExtraLarge))
             .child(
                 div()
                     .mx_auto()
@@ -502,11 +500,37 @@ fn window_top_inset(
     otherwise: Space,
     theme: &Theme,
 ) -> Pixels {
-    if cfg!(target_os = "macos") || window_frame::draws_title_bar(window) {
+    if lies_under_title_bar(window) {
         px(under_title_bar)
     } else {
         theme.space(otherwise)
     }
+}
+
+/// Whether the top of the window's content lies under a title bar: the transparent
+/// one of a macOS window, or the one the window draws itself.
+fn lies_under_title_bar(window: &Window) -> bool {
+    cfg!(target_os = "macos") || window_frame::draws_title_bar(window)
+}
+
+/// A scrolling pane that reaches the top, the trailing edge and the bottom of the
+/// window, with the padding its content keeps from those edges. Under a title bar the
+/// scrollbar starts where the content does, which keeps the thumb out of the title bar
+/// and away from its buttons. It ends short of the bottom, clear of the rounded corner
+/// of the window.
+fn window_pane(id: &'static str, window: &Window, theme: &Theme) -> ScrollArea {
+    let top = window_top_inset(window, 40., Space::ExtraLarge, theme);
+    let track_top = if lies_under_title_bar(window) {
+        top
+    } else {
+        px(0.)
+    };
+    ScrollArea::new(id)
+        .scrollbar_inset_top(track_top)
+        .scrollbar_inset_bottom(theme.space(Space::Small))
+        .px(theme.space(Space::ExtraLarge))
+        .pt(top)
+        .pb(theme.space(Space::ExtraLarge))
 }
 
 /// The parts of the noise control, for a layout to arrange.

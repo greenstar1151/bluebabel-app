@@ -85,3 +85,83 @@ impl RenderOnce for SplitButton {
             .child(self.menu.disabled(self.disabled))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Button, testing::Stage};
+    use gpui::{Context, FocusHandle, InteractiveElement as _, Render, Role, TestAppContext};
+
+    struct Commands {
+        focus: FocusHandle,
+        disabled: bool,
+        invoked: Vec<&'static str>,
+    }
+
+    impl Render for Commands {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .track_focus(&self.focus)
+                .flex()
+                .items_start()
+                .child(
+                    SplitButton::new("export", "Export", "Export options")
+                        .disabled(self.disabled)
+                        .on_click(cx.listener(|view, _, _, cx| {
+                            view.invoked.push("export");
+                            cx.notify();
+                        }))
+                        .item(MenuItem::new("copy", "Copy summary").on_click(cx.listener(
+                            |view, _, _, cx| {
+                                view.invoked.push("copy");
+                                cx.notify();
+                            },
+                        ))),
+                )
+                .child(Button::new("close").label("Close"))
+        }
+    }
+
+    fn options() -> ElementId {
+        interaction::channel(&"export".into(), "options")
+    }
+
+    #[gpui::test]
+    fn each_half_has_its_own_name_and_pointer_action(cx: &mut TestAppContext) {
+        let mut stage =
+            Stage::open(cx, |focus| Commands { focus, disabled: false, invoked: Vec::new() });
+
+        let primary = stage.semantics("export");
+        let trigger = stage.semantics(options());
+        assert_eq!((primary.role(), primary.label()), (Some(Role::Button), Some("Export")));
+        assert_eq!((trigger.role(), trigger.label()), (Some(Role::Button), Some("Export options")));
+
+        stage.click(primary.bounds().center());
+        assert_eq!(stage.read(|view| view.invoked.clone()), ["export"]);
+        assert_eq!(stage.semantics(options()).expanded(), Some(false));
+
+        stage.click(trigger.bounds().center());
+        assert_eq!(stage.read(|view| view.invoked.clone()), ["export"]);
+        assert_eq!(stage.semantics(options()).expanded(), Some(true));
+        let command = stage.semantics("copy").bounds().center();
+        stage.click(command);
+        assert_eq!(stage.read(|view| view.invoked.clone()), ["export", "copy"]);
+        assert_eq!(stage.semantics(options()).expanded(), Some(false));
+    }
+
+    #[gpui::test]
+    fn disabling_the_split_button_disables_both_halves(cx: &mut TestAppContext) {
+        let mut stage =
+            Stage::open(cx, |focus| Commands { focus, disabled: true, invoked: Vec::new() });
+
+        for id in ["export".into(), options()] {
+            let button = stage.semantics(id);
+            assert_eq!(button.disabled(), Some(true));
+            stage.click(button.bounds().center());
+        }
+        stage.key("tab");
+        assert_eq!(stage.semantics("close").focused(), Some(true));
+        assert!(stage.read(|view| view.invoked.is_empty()));
+        assert_eq!(stage.semantics(options()).expanded(), Some(false));
+    }
+}

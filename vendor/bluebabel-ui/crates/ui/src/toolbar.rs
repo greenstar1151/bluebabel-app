@@ -52,3 +52,76 @@ impl RenderOnce for Toolbar {
             .children(self.children)
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{Button, testing::Stage};
+    use gpui::{Context, FocusHandle, InteractiveElement as _, Render, Role, TestAppContext, div};
+
+    struct Commands {
+        focus: FocusHandle,
+        axis: Axis,
+    }
+
+    impl Render for Commands {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let toolbar = Toolbar::new("history", "Edit history");
+            let toolbar =
+                if self.axis == Axis::Vertical { toolbar.axis(self.axis) } else { toolbar };
+            div()
+                .track_focus(&self.focus)
+                .flex()
+                .items_start()
+                .child(
+                    toolbar
+                        .child(Button::new("undo").label("Undo"))
+                        .child(Button::new("repeat").label("Repeat").disabled(true))
+                        .child(Button::new("redo").label("Redo")),
+                )
+                .child(Button::new("close").label("Close"))
+        }
+    }
+
+    #[gpui::test]
+    fn horizontal_arrow_keys_skip_disabled_controls_and_wrap_within_the_toolbar(
+        cx: &mut TestAppContext,
+    ) {
+        let mut stage = Stage::open(cx, |focus| Commands { focus, axis: Axis::Horizontal });
+        let toolbar = stage.semantics("history");
+        assert_eq!((toolbar.role(), toolbar.label()), (Some(Role::Toolbar), Some("Edit history")));
+
+        let undo = stage.semantics("undo").bounds();
+        let redo = stage.semantics("redo").bounds();
+        assert_eq!(undo.center().y, redo.center().y);
+        assert!(undo.right() < redo.left());
+
+        stage.key("tab");
+        assert_eq!(stage.semantics("undo").focused(), Some(true));
+        stage.key("right");
+        assert_eq!(stage.semantics("redo").focused(), Some(true));
+        stage.key("right");
+        assert_eq!(stage.semantics("undo").focused(), Some(true));
+        stage.key("left");
+        assert_eq!(stage.semantics("redo").focused(), Some(true));
+        stage.key("tab");
+        assert_eq!(stage.semantics("close").focused(), Some(true));
+    }
+
+    #[gpui::test]
+    fn a_vertical_toolbar_stacks_controls_and_uses_up_and_down(cx: &mut TestAppContext) {
+        let mut stage = Stage::open(cx, |focus| Commands { focus, axis: Axis::Vertical });
+        let undo = stage.semantics("undo").bounds();
+        let redo = stage.semantics("redo").bounds();
+        assert_eq!(undo.center().x, redo.center().x);
+        assert!(undo.bottom() < redo.top());
+
+        stage.key("tab");
+        stage.key("right");
+        assert_eq!(stage.semantics("undo").focused(), Some(true));
+        stage.key("down");
+        assert_eq!(stage.semantics("redo").focused(), Some(true));
+        stage.key("up");
+        assert_eq!(stage.semantics("undo").focused(), Some(true));
+    }
+}

@@ -8,7 +8,7 @@
 
 use bluebabel_rfcomm::PairedDevice;
 use bluebabel_ui::{
-    ActiveTheme, Button, ButtonVariant, ControlSize, Space, Surface, Text, TextWeight,
+    ActiveTheme, Button, ButtonVariant, ControlSize, ScrollArea, Space, Surface, Text, TextWeight,
 };
 use gpui_kit::*;
 
@@ -81,10 +81,10 @@ impl DeviceView {
             .flex_col()
             .overflow_hidden()
             .child(
-                div()
-                    .id("popover-scroll")
+                // The track starts below the rounded corner of the panel.
+                ScrollArea::new("popover-scroll")
                     .min_h_0()
-                    .overflow_y_scroll()
+                    .scrollbar_inset_top(theme.space(Space::Small))
                     .child(body),
             )
             .child(footer);

@@ -53,3 +53,58 @@ impl RenderOnce for SettingRow {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        Button,
+        testing::{Probe, Stage, measured, probe},
+    };
+    use gpui::{Context, FocusHandle, InteractiveElement as _, Render, Role, TestAppContext, px};
+
+    struct Settings {
+        focus: FocusHandle,
+        control: Probe,
+        stacked: bool,
+    }
+
+    impl Render for Settings {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let control = div()
+                .relative()
+                .child(Button::new("change").label("Change"))
+                .child(probe(&self.control));
+            let row = SettingRow::new("input", "Input device", control)
+                .description("Used for voice calls");
+            div().track_focus(&self.focus).w(px(240.)).child(if self.stacked {
+                row.stacked()
+            } else {
+                row
+            })
+        }
+    }
+
+    #[gpui::test]
+    fn stacking_places_the_same_setting_and_control_on_separate_lines(cx: &mut TestAppContext) {
+        let control = Probe::default();
+        let mut stage =
+            Stage::open(cx, |focus| Settings { focus, control: control.clone(), stacked: false });
+        let side = measured(&control);
+        let text =
+            [(Role::Label, "Input device".into()), (Role::Label, "Used for voice calls".into())];
+        assert_eq!(stage.text_nodes(), text);
+
+        stage.change(|view| view.stacked = true);
+        let below = measured(&control);
+        assert!(below.top() > side.top());
+        assert!(below.left() < side.left());
+        assert_eq!(below.size.width, px(240.));
+        assert_eq!(stage.text_nodes(), text);
+
+        stage.key("tab");
+        let button = stage.semantics("change");
+        assert_eq!(button.label(), Some("Change"));
+        assert_eq!(button.focused(), Some(true));
+    }
+}
