@@ -2,10 +2,12 @@
 //! window that the popover opens.
 //!
 //! The app keeps running with neither open. It shows in the Dock only while the window
-//! is open.
+//! is open: the bundle declares the app an agent, and the app takes its place in the
+//! Dock when it opens the window.
 
 use std::time::{Duration, Instant};
 
+use bluebabel_macos_rfcomm::BluetoothAuthorization;
 use gpui_kit::*;
 use objc2::MainThreadMarker;
 
@@ -144,6 +146,15 @@ fn popover_bounds(anchor: Anchor, height: f32) -> Bounds<Pixels> {
 }
 
 /// Brings the window to the front, opening it if it is closed.
+/// Whether starting the app opens its window as well as adding the menu bar item.
+///
+/// The window opens while the app has no access to Bluetooth, to say what the app does
+/// and to ask for that access where the user is looking. With access the app has devices
+/// to show in its popover, and it starts in the menu bar alone.
+pub(crate) fn opens_window_at_launch(authorization: BluetoothAuthorization) -> bool {
+    authorization != BluetoothAuthorization::Allowed
+}
+
 pub(crate) fn show_window(cx: &mut App) {
     let shell = cx.global::<Shell>();
     if let Some(popover) = shell.popover {
@@ -169,7 +180,21 @@ mod tests {
     use gpui_kit::{point, px, size};
     use objc2_foundation::{NSPoint, NSRect, NSSize};
 
-    use super::{Anchor, max_popover_height, popover_bounds};
+    use bluebabel_macos_rfcomm::BluetoothAuthorization;
+
+    use super::{Anchor, max_popover_height, opens_window_at_launch, popover_bounds};
+
+    #[test]
+    fn the_window_opens_at_launch_only_without_bluetooth_access() {
+        assert!(!opens_window_at_launch(BluetoothAuthorization::Allowed));
+        for authorization in [
+            BluetoothAuthorization::NotDetermined,
+            BluetoothAuthorization::Denied,
+            BluetoothAuthorization::Restricted,
+        ] {
+            assert!(opens_window_at_launch(authorization), "{authorization:?}");
+        }
+    }
 
     fn anchor(center_x: f64) -> Anchor {
         // A 1512 by 982 screen placed to the right of and above the primary display.

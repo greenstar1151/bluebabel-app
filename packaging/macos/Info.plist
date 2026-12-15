@@ -20,6 +20,8 @@
     <string>0.1.0</string>
     <key>CFBundleVersion</key>
     <string>1</string>
+    <key>LSUIElement</key>
+    <true/>
     <key>NSBluetoothAlwaysUsageDescription</key>
     <string>BlueBabel uses Bluetooth to connect to the paired headset you select, read its battery levels, and change its listening mode.</string>
 </dict>

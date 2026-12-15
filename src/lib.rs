@@ -626,7 +626,13 @@ pub fn run(
                 devices
             });
             shell::install(devices, cx);
-            shell::show_window(cx);
+            if shell::opens_window_at_launch(authorization) {
+                shell::show_window(cx);
+            } else {
+                // GPUI gives the app a place in the Dock as it starts, whatever the
+                // bundle declares.
+                cx.set_activation_policy(ActivationPolicy::Accessory);
+            }
             return;
         }
         open_device_window(
