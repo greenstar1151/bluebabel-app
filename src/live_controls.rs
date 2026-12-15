@@ -5,7 +5,7 @@ use bluebabel_device_contract::{Availability, CloseReason, WriteOutcome};
 use bluebabel_rfcomm::PairedDevice;
 use bluebabel_ui::{
     ActiveTheme, Button, ButtonVariant, ControlSize, IndicatorSize, LoadingIndicator, Radius,
-    Snackbar, Space, Surface, Text, TextWeight, Tooltip,
+    ScrollArea, Snackbar, Space, Surface, Text, TextWeight, Tooltip,
 };
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
@@ -14,7 +14,7 @@ use crate::devices::Devices;
 use crate::icons::{Icon, status_mark};
 use crate::live::{ConnectionOutcome, Live, Phase};
 use crate::session::{RequestError, RequestOutcome, is_eligible};
-use crate::{DeviceSnapshot, DeviceView, Layout, window_top_inset};
+use crate::{DeviceSnapshot, DeviceView, Layout, window_pane, window_top_inset};
 
 impl DeviceView {
     /// The app's devices. Only a view that was given them renders the live workspace.
@@ -77,15 +77,10 @@ impl DeviceView {
                     .child(self.render_sidebar(window, cx)),
             )
             .child(
-                div()
-                    .id("detail-scroll")
+                window_pane("detail-scroll", window, &theme)
                     .flex_1()
                     .min_w_0()
                     .h_full()
-                    .overflow_y_scroll()
-                    .px(theme.space(Space::ExtraLarge))
-                    .pt(window_top_inset(window, 40., Space::ExtraLarge, &theme))
-                    .pb(theme.space(Space::ExtraLarge))
                     .child(
                         div()
                             .mx_auto()
@@ -226,11 +221,9 @@ impl DeviceView {
                     .child(refresh),
             )
             .child(
-                div()
-                    .id("sidebar-scroll")
+                ScrollArea::new("sidebar-scroll")
                     .flex_1()
                     .min_h_0()
-                    .overflow_y_scroll()
                     .px(theme.space(Space::Small))
                     .pb(theme.space(Space::Large))
                     .child(content),
