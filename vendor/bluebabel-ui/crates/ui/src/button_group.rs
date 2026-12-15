@@ -640,7 +640,11 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for ButtonGroup<T> {
                     .checked(slot.selected)
                     .disabled(!keeps_focus)
                     .tab_stop(tab_stop == Some(index))
-                    .set_position(index + 1, count)
+                    // Counted from zero: the value reaches AccessKit unchanged,
+                    // and its platform adapters add one before reporting it.
+                    // A one-based value is announced as "2 of 3" for the first
+                    // segment.
+                    .set_position(index, count)
                     .accessibility_label(name)
                     .when_some(on_change, |radio, on_change| {
                         radio.on_change(move |_, _, window, cx| on_change(&value, window, cx))
