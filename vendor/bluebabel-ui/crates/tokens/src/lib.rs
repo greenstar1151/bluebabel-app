@@ -1,8 +1,7 @@
 //! Design tokens as plain data.
 //!
-//! This crate has no GPUI dependency, so tokens can be tested headless and
-//! generated from an external design system. Values are in logical pixels and
-//! milliseconds; colours are 0xRRGGBB.
+//! The tokens can be used and tested without opening a window. Dimensions
+//! are in logical pixels, durations in milliseconds and colours in 0xRRGGBB.
 
 /// The neutral colour roles of one appearance.
 ///
@@ -222,6 +221,41 @@ pub struct BatteryTokens {
     pub mark_size: f32,
 }
 
+/// Geometry, opacity and timing of an overlay scrollbar.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct ScrollbarTokens {
+    /// Width of the pointer strip at the trailing edge of a scrolling region.
+    /// Hovering this strip reveals the thumb, and pressing outside the thumb
+    /// jumps along the track.
+    pub track_width: f32,
+    /// Thickness of the thumb at rest.
+    pub thumb_width: f32,
+    /// Thickness of the thumb while hovered or dragged.
+    pub thumb_active_width: f32,
+    /// Distance between the thumb and the trailing, top and bottom edges of
+    /// its track.
+    pub thumb_inset: f32,
+    /// Smallest length of the thumb along the scrolling axis, including the
+    /// inset at both ends.
+    pub min_thumb_length: f32,
+    /// Opacity of `on_surface` for the thumb at rest while visible.
+    pub thumb_opacity: f32,
+    /// Opacity of `on_surface` for the thumb while hovered.
+    pub thumb_hover_opacity: f32,
+    /// Opacity of `on_surface` for the thumb while dragged.
+    pub thumb_active_opacity: f32,
+    /// How long the thumb stays visible after scrolling, hovering or dragging
+    /// ends, in milliseconds.
+    pub idle_ms: u64,
+    /// How long the thumb takes to fade in, in milliseconds.
+    pub enter_ms: u64,
+    /// How long the thumb takes to fade out once the idle hold ends, in
+    /// milliseconds.
+    pub exit_ms: u64,
+    /// How long the thumb takes to widen or narrow, in milliseconds.
+    pub expand_ms: u64,
+}
+
 /// A damped spring, in the parameters Compose and Material 3 Expressive use.
 ///
 /// A meaningful spring has a positive, finite `stiffness` and a finite
@@ -357,6 +391,8 @@ pub struct Tokens {
     pub slider: SliderTokens,
     /// Battery readout geometry and thresholds.
     pub battery: BatteryTokens,
+    /// Overlay scrollbar geometry, opacity and timing.
+    pub scrollbar: ScrollbarTokens,
     /// Springs.
     pub motion: MotionScheme,
     /// Type roles.
@@ -450,6 +486,20 @@ impl Tokens {
             min_width: 72.0,
             outline_width: 2.0,
             mark_size: 14.0,
+        },
+        scrollbar: ScrollbarTokens {
+            track_width: 16.0,
+            thumb_width: 6.0,
+            thumb_active_width: 8.0,
+            thumb_inset: 4.0,
+            min_thumb_length: 36.0,
+            thumb_opacity: 0.32,
+            thumb_hover_opacity: 0.50,
+            thumb_active_opacity: 0.65,
+            idle_ms: 1200,
+            enter_ms: 120,
+            exit_ms: 280,
+            expand_ms: 150,
         },
         motion: MotionScheme::EXPRESSIVE,
         typography: TypeScale {
@@ -818,5 +868,46 @@ mod tests {
         assert!(roles.iter().all(|role| role.line_height > role.size));
         assert!(roles.iter().all(|role| [400, 500, 600].contains(&role.weight)));
         assert!([400, 500, 600].contains(&Tokens::DEFAULT.controls.label_weight));
+    }
+
+    #[test]
+    fn scrollbar_thumb_fits_its_track_and_grows_on_interaction() {
+        let s = Tokens::DEFAULT.scrollbar;
+        assert!(0.0 < s.thumb_width && s.thumb_width < s.thumb_active_width);
+        assert!(s.thumb_inset > 0.0);
+        assert!(s.track_width >= s.thumb_active_width + 2.0 * s.thumb_inset);
+        assert!(s.min_thumb_length > 2.0 * s.thumb_inset + s.thumb_active_width);
+    }
+
+    #[test]
+    fn scrollbar_thumb_strengthens_with_interaction_and_reads_on_every_surface() {
+        let t = Tokens::DEFAULT;
+        let s = t.scrollbar;
+        assert!(
+            0.0 < s.thumb_opacity
+                && s.thumb_opacity < s.thumb_hover_opacity
+                && s.thumb_hover_opacity < s.thumb_active_opacity
+                && s.thumb_active_opacity <= 1.0
+        );
+        for c in [t.light, t.dark] {
+            for surface in [c.background, c.surface, c.surface_raised] {
+                let rest = tint(surface, c.on_surface, s.thumb_opacity);
+                let hover = tint(surface, c.on_surface, s.thumb_hover_opacity);
+                let active = tint(surface, c.on_surface, s.thumb_active_opacity);
+                // Quiet at rest, clearly distinguishable from the surface, and
+                // meeting 3:1 non-text contrast once interacted with.
+                assert!(contrast(rest, surface) >= 1.8, "{surface:06x}");
+                assert!(contrast(hover, surface) >= 3.0, "{surface:06x}");
+                assert!(contrast(active, surface) >= 4.5, "{surface:06x}");
+            }
+        }
+    }
+
+    #[test]
+    fn scrollbar_timings_are_positive() {
+        let s = Tokens::DEFAULT.scrollbar;
+        assert!(s.idle_ms > 0);
+        assert!(s.enter_ms > 0 && s.exit_ms >= s.enter_ms);
+        assert!(s.expand_ms > 0);
     }
 }

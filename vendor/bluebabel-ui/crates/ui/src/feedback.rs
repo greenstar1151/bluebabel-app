@@ -41,6 +41,12 @@ impl Snackbar {
         self
     }
 
+    /// Shows the message in this window, replacing any visible snackbar.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the window has no [`gpui_base::Root`] or if its root was
+    /// created before [`crate::init`] or [`Theme::set`] installed the theme.
     pub fn show(self, window: &mut Window, cx: &mut App) {
         layer(window, cx).update(cx, |host, cx| {
             host.snack_timer = None;
@@ -93,6 +99,12 @@ impl ConfirmDialog {
         self
     }
 
+    /// Opens the prompt in this window and focuses its cancel button.
+    ///
+    /// # Panics
+    ///
+    /// Panics if the window has no [`gpui_base::Root`] or if its root was
+    /// created before [`crate::init`] or [`Theme::set`] installed the theme.
     pub fn show(
         self,
         window: &mut Window,

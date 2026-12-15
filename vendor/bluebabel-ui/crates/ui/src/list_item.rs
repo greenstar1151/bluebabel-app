@@ -80,3 +80,67 @@ impl RenderOnce for ListItem {
             .when_some(self.trailing, |row, trailing| row.child(slot(trailing)))
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        Button,
+        testing::{Probe, Stage, measured, probe},
+    };
+    use gpui::{Context, FocusHandle, Render, Role, TestAppContext};
+
+    struct Row {
+        focus: FocusHandle,
+        leading: Probe,
+        opened: usize,
+    }
+
+    impl Render for Row {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            div().track_focus(&self.focus).w(px(172.)).child(
+                ListItem::new("headphones", "Studio headphones")
+                    .description("Connected to the recording workstation")
+                    .leading(div().relative().size(px(24.)).child(probe(&self.leading)))
+                    .trailing(Button::new("details").label("Details").on_click(cx.listener(
+                        |view, _, _, cx| {
+                            view.opened += 1;
+                            cx.notify();
+                        },
+                    ))),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn long_text_leaves_room_for_the_leading_and_interactive_trailing_slots(
+        cx: &mut TestAppContext,
+    ) {
+        let leading = Probe::default();
+        let mut stage = Stage::open(cx, |focus| Row { focus, leading: leading.clone(), opened: 0 });
+
+        assert_eq!(
+            stage.text_nodes(),
+            [
+                (Role::Label, "Studio headphones".into()),
+                (Role::Label, "Connected to the recording workstation".into()),
+            ]
+        );
+
+        let leading = measured(&leading);
+        let details = stage.semantics("details");
+        let trailing = details.bounds();
+        assert_eq!(leading.size.width, px(24.));
+        assert!(leading.right() < trailing.left());
+        assert_eq!(trailing.right(), leading.left() + px(172.));
+        assert_eq!(leading.center().y, trailing.center().y);
+        assert_eq!(details.role(), Some(Role::Button));
+        assert_eq!(details.label(), Some("Details"));
+
+        stage.key("tab");
+        assert_eq!(stage.semantics("details").focused(), Some(true));
+        stage.key("enter");
+        stage.click(trailing.center());
+        assert_eq!(stage.read(|view| view.opened), 2);
+    }
+}
