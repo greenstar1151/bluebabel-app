@@ -1,4 +1,7 @@
-//! The models that share this protocol, and what the engine relies on for each.
+//! The models whose noise mode the engine can read, and what it relies on for each.
+//!
+//! The identifiers 363 to 365 belong to a model that sends the same reports and has no
+//! noise control, so they are left out and the model stays unknown.
 
 use std::ops::RangeInclusive;
 
@@ -67,4 +70,34 @@ pub(crate) fn identify(earbuds: [u16; 2]) -> Option<&'static Model> {
     MODELS
         .iter()
         .find(|model| earbuds.iter().all(|id| model.ids.contains(id)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn every_identifier_names_its_model() {
+        let models = [
+            (313..=321, "Galaxy Buds2"),
+            (322..=323, "Galaxy Buds Core"),
+            (325..=328, "Galaxy Buds2 Pro"),
+            (330..=331, "Galaxy Buds FE"),
+            (333..=334, "Galaxy Buds3"),
+            (340..=341, "Galaxy Buds3 Pro"),
+            (347..=348, "Galaxy Buds3 FE"),
+            (355..=356, "Galaxy Buds4"),
+            (359..=361, "Galaxy Buds4 Pro"),
+        ];
+        for id in 0..=u16::MAX {
+            let expected = models.iter().find(|(ids, _)| ids.contains(&id));
+            let model = identify([id; 2]);
+            assert_eq!(
+                model.map(|model| model.name),
+                expected.map(|(_, name)| *name)
+            );
+            let verified = model.is_some_and(|model| model.verified);
+            assert_eq!(verified, (359..=361).contains(&id), "{id}");
+        }
+    }
 }

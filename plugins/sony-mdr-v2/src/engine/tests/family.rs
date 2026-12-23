@@ -1,5 +1,5 @@
-//! Sessions of models other than the WH-1000XM6. The payloads use layouts known from
-//! public implementations. No session with one of these models has been recorded.
+//! Sessions of models other than the WH-1000XM6. The payloads are synthetic and use layouts
+//! known from public sources. The plugin has no recorded session with these models.
 
 use super::*;
 use std::collections::VecDeque;
@@ -14,8 +14,9 @@ struct Headset {
 }
 
 impl Headset {
-    /// `functions` is the function list of table 1.
-    fn new(profile: Profile, functions: &[u8], replies: &[(&[u8], &[u8])]) -> Self {
+    /// `model` is the ID of a profile in the manifest and `functions` the function list of
+    /// table 1.
+    fn new(model: &str, functions: &[u8], replies: &[(&[u8], &[u8])]) -> Self {
         let mut list = vec![0x07, 0x00, functions.len() as u8];
         list.extend(functions.iter().flat_map(|id| [*id, 0xff]));
         let handshake: [(&[u8], &[u8]); 4] = [
@@ -25,7 +26,7 @@ impl Headset {
             (&[0x06, 0], &list),
         ];
         Self {
-            engine: SonyMdrV2::new(profile),
+            engine: crate::create_engine(model).unwrap(),
             replies: handshake
                 .iter()
                 .chain(replies)
@@ -118,71 +119,76 @@ fn modes(effects: &[Effect]) -> (Option<&str>, Vec<&str>) {
     )
 }
 
+/// The profiles of a model the plugin has no evidence for.
+const FAMILIES: [&str; 2] = ["family-usb-id", "family-bluetooth-id"];
+const FAMILY: &str = FAMILIES[0];
 const ALL: [&str; 3] = ["off", "cancelling", "ambient"];
 
 #[test]
 fn a_family_session_asks_only_for_what_the_headset_lists() {
-    // Codec, playback control by wearing and sound settings stay unread.
-    let functions = [0x12, 0x29, 0x2a, 0x50, 0x69, 0x6b, 0xf1];
-    let mut headset = Headset::new(
-        Profile::Family,
-        &functions,
-        &[
-            (&[0x22, 0x09], &[0x23, 0x09, 0, 0, 100, 0, 100, 100]),
-            (&[0x22, 0x0a], &[0x23, 0x0a, 70, 1, 30]),
-            (&[0x66, 0x17], &[0x67, 0x17, 1, 0, 1, 0, 20]),
-        ],
-    );
-    let effects = headset.step(Input::Opened);
-    let expected: [&[u8]; 7] = [
-        &[0x00, 0],
-        &[0x04, 2],
-        &[0x04, 1],
-        &[0x06, 0],
-        &[0x22, 0x09],
-        &[0x22, 0x0a],
-        &[0x66, 0x17],
-    ];
-    assert_eq!(headset.requests, expected.map(|p| (DATA, p.to_vec())));
+    for model in FAMILIES {
+        // Codec, playback control by wearing and sound settings stay unread.
+        let functions = [0x12, 0x29, 0x2a, 0x50, 0x69, 0x6b, 0xf1];
+        let mut headset = Headset::new(
+            model,
+            &functions,
+            &[
+                (&[0x22, 0x09], &[0x23, 0x09, 0, 0, 100, 0, 100, 100]),
+                (&[0x22, 0x0a], &[0x23, 0x0a, 70, 1, 30]),
+                (&[0x66, 0x17], &[0x67, 0x17, 1, 0, 1, 0, 20]),
+            ],
+        );
+        let effects = headset.step(Input::Opened);
+        let expected: [&[u8]; 7] = [
+            &[0x00, 0],
+            &[0x04, 2],
+            &[0x04, 1],
+            &[0x06, 0],
+            &[0x22, 0x09],
+            &[0x22, 0x0a],
+            &[0x66, 0x17],
+        ];
+        assert_eq!(headset.requests, expected.map(|p| (DATA, p.to_vec())));
 
-    let ready = effects.iter().filter(|e| matches!(e, Effect::Ready));
-    assert_eq!(ready.count(), 1);
-    assert!(
-        effects.contains(&Effect::Publish(Section::Identity(Identity {
-            model_name: Some("Model".into()),
-            firmware: Some("1.2.3".into()),
-        })))
-    );
-    // The left earbud is not connected.
-    let readings = vec![
-        (Component::Right, Some(100), Some(false)),
-        (Component::Case, Some(70), Some(true)),
-    ];
-    assert_eq!(battery(&effects), (Availability::Available, readings));
-    // The mode is off, although the report still selects ambient sound.
-    assert_eq!(modes(&effects), (Some("off"), ALL.to_vec()));
-    assert!(placements(&effects).is_empty());
+        let ready = effects.iter().filter(|e| matches!(e, Effect::Ready));
+        assert_eq!(ready.count(), 1);
+        assert!(
+            effects.contains(&Effect::Publish(Section::Identity(Identity {
+                model_name: Some("Model".into()),
+                firmware: Some("1.2.3".into()),
+            })))
+        );
+        // The left earbud is not connected.
+        let readings = vec![
+            (Component::Right, Some(100), Some(false)),
+            (Component::Case, Some(70), Some(true)),
+        ];
+        assert_eq!(battery(&effects), (Availability::Available, readings));
+        // The mode is off, although the report still selects ambient sound.
+        assert_eq!(modes(&effects), (Some("off"), ALL.to_vec()));
+        assert!(placements(&effects).is_empty());
 
-    // A notification replaces the levels it states and keeps the others.
-    let update = headset.push(&[0x25, 0x09, 90, 0, 80, 1, 100, 100]);
-    let readings = vec![
-        (Component::Left, Some(90), Some(false)),
-        (Component::Right, Some(80), Some(true)),
-        (Component::Case, Some(70), Some(true)),
-    ];
-    assert_eq!(battery(&update), (Availability::Available, readings));
+        // A notification replaces the levels it states and keeps the others.
+        let update = headset.push(&[0x25, 0x09, 90, 0, 80, 1, 100, 100]);
+        let readings = vec![
+            (Component::Left, Some(90), Some(false)),
+            (Component::Right, Some(80), Some(true)),
+            (Component::Case, Some(70), Some(true)),
+        ];
+        assert_eq!(battery(&update), (Availability::Available, readings));
 
-    // Signs of a wear change start no wear query, and no mode change is sent.
-    let requests = headset.requests.len();
-    headset.push(WORN_SIGNAL);
-    assert_eq!(
-        headset.step(request()),
-        [Effect::Finish {
-            request: 23,
-            outcome: WriteOutcome::Unavailable
-        }]
-    );
-    assert_eq!(headset.requests.len(), requests);
+        // Signs of a wear change start no wear query, and no mode change is sent.
+        let requests = headset.requests.len();
+        headset.push(WORN_SIGNAL);
+        assert_eq!(
+            headset.step(request()),
+            [Effect::Finish {
+                request: 23,
+                outcome: WriteOutcome::Unavailable
+            }]
+        );
+        assert_eq!(headset.requests.len(), requests);
+    }
 }
 
 #[test]
@@ -234,7 +240,7 @@ fn each_listed_battery_function_selects_its_own_report() {
     for (function, report, expected) in cases {
         let query = [0x22, report[1]];
         let replies: &[(&[u8], &[u8])] = &[(&query, report)];
-        let effects = Headset::new(Profile::Family, &[function], replies).step(Input::Opened);
+        let effects = Headset::new(FAMILY, &[function], replies).step(Input::Opened);
         assert_eq!(
             battery(&effects),
             (Availability::Available, expected.to_vec()),
@@ -245,7 +251,7 @@ fn each_listed_battery_function_selects_its_own_report() {
 
 #[test]
 fn a_report_the_headset_does_not_list_changes_nothing() {
-    let mut headset = Headset::new(Profile::Family, &[0x20], &[]);
+    let mut headset = Headset::new(FAMILY, &[0x20], &[]);
     let effects = headset.step(Input::Opened);
     assert_eq!(
         noise(&effects).unwrap(),
@@ -265,6 +271,37 @@ fn a_report_the_headset_does_not_list_changes_nothing() {
             "{effects:?}"
         );
     }
+}
+
+#[test]
+fn a_noise_report_of_another_type_than_the_listed_one_changes_nothing() {
+    let replies: &[(&[u8], &[u8])] = &[(&[0x66, 0x17], &[0x67, 0x17, 1, 1, 0, 0, 20])];
+    let mut headset = Headset::new(FAMILY, &[0x6b], replies);
+    assert_eq!(modes(&headset.step(Input::Opened)).0, Some("cancelling"));
+    let mut examined = probing_noise();
+    examined.step(Input::Received(&tandem::encode(DATA, 0, OFF)));
+
+    for report in [
+        &[0x69, 0x19, 1, 1, 1, 0, 20, 0, 0][..],
+        &[0x69, 0x22, 1, 1, 0, 20],
+    ] {
+        let effects = headset.push(report);
+        assert!(
+            matches!(effects.as_slice(), [Effect::Send(_)]),
+            "{effects:?}"
+        );
+    }
+    let report = tandem::encode(DATA, 1, &[0x69, 0x17, 1, 1, 1, 0, 20]);
+    let effects = examined.step(Input::Received(&report));
+    assert!(
+        matches!(effects.as_slice(), [Effect::Send(_)]),
+        "{effects:?}"
+    );
+    // The settings a mode change needs are still there.
+    assert!(matches!(
+        examined.step(request()).first(),
+        Some(Effect::Send(_))
+    ));
 }
 
 #[test]
@@ -322,7 +359,7 @@ fn each_noise_report_states_its_mode_without_offering_a_change() {
             payload.extend_from_slice(report);
             let replies: &[(&[u8], &[u8])] = &[(&query, &payload)];
             let replies = if asked { replies } else { &[] };
-            let mut headset = Headset::new(Profile::Family, &[function], replies);
+            let mut headset = Headset::new(FAMILY, &[function], replies);
             let mut effects = headset.step(Input::Opened);
             assert_eq!(headset.requests.last(), Some(&(DATA, query.to_vec())));
             if !asked {
@@ -336,7 +373,7 @@ fn each_noise_report_states_its_mode_without_offering_a_change() {
 #[test]
 fn a_transition_is_followed_by_a_read_of_the_listed_type() {
     let replies: &[(&[u8], &[u8])] = &[(&[0x66, 0x17], &[0x67, 0x17, 1, 1, 0, 0, 20])];
-    let mut headset = Headset::new(Profile::Family, &[0x6b], replies);
+    let mut headset = Headset::new(FAMILY, &[0x6b], replies);
     headset.step(Input::Opened);
     let push = headset.push(&[0x69, 0x17, 0, 1, 1, 0, 20]);
     assert_eq!(modes(&push), (Some("cancelling"), ALL.to_vec()));
@@ -349,7 +386,7 @@ fn a_transition_is_followed_by_a_read_of_the_listed_type() {
 #[test]
 fn an_unanswered_noise_query_is_asked_again() {
     let query = (DATA, vec![0x66, 0x17]);
-    let mut headset = Headset::new(Profile::Family, &[0x6b], &[]);
+    let mut headset = Headset::new(FAMILY, &[0x6b], &[]);
     let opened = headset.step(Input::Opened);
     assert_eq!(headset.requests.last(), Some(&query));
     assert!(opened.contains(&arm(READ_DRAIN, REPLY_MS)));
@@ -389,7 +426,7 @@ fn an_unanswered_noise_query_is_asked_again() {
 #[test]
 fn an_answered_noise_query_leaves_no_deadline() {
     let replies: &[(&[u8], &[u8])] = &[(&[0x66, 0x17], &[0x67, 0x17, 1, 1, 0, 0, 20])];
-    let effects = Headset::new(Profile::Family, &[0x6b], replies).step(Input::Opened);
+    let effects = Headset::new(FAMILY, &[0x6b], replies).step(Input::Opened);
     let deadline = effects.iter().rev().find(|effect| match effect {
         Effect::Arm { key, .. } | Effect::Cancel(key) => key == READ_DRAIN,
         _ => false,
@@ -404,7 +441,7 @@ fn a_model_without_noise_control_is_not_asked_for_a_mode() {
         (&[0x22, 0x00], &[0x23, 0x00, 80, 0]),
         (&[0x66, 0x17], &[0x67, 0x17, 1, 1, 0, 0, 1]),
     ];
-    let mut headset = Headset::new(Profile::WithoutNoiseControl, &[0x20, 0x6b], replies);
+    let mut headset = Headset::new("wh-ch520", &[0x20, 0x6b], replies);
     let effects = headset.step(Input::Opened);
     assert_eq!(headset.requests.last(), Some(&(DATA, vec![0x22, 0x00])));
     assert_eq!(
