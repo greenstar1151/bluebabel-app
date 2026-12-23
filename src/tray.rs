@@ -41,7 +41,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetWindowThreadProcessId, HICON, MF_STRING, PostMessageW, RegisterClassW,
     RegisterWindowMessageW, SM_CXSMICON, SWP_NOACTIVATE, SWP_NOZORDER, SetForegroundWindow,
     SetWindowLongPtrW, SetWindowPos, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
-    WM_APP, WM_CONTEXTMENU, WM_NULL, WM_SETTINGCHANGE, WNDCLASSW, WS_POPUP,
+    WM_APP, WM_CLOSE, WM_CONTEXTMENU, WM_NULL, WM_SETTINGCHANGE, WNDCLASSW, WS_POPUP,
 };
 use windows_sys::core::GUID;
 
@@ -340,6 +340,13 @@ unsafe extern "system" fn window_procedure(
         }
         WM_SHOW_WINDOW => {
             let _ = state.events.try_send(ItemEvent::OpenWindow);
+            0
+        }
+        // A request to close the program, such as one from `taskkill`, arrives here when no
+        // other window is open. Without this window the app would run on with no way to
+        // reach it, so the request ends the app.
+        WM_CLOSE => {
+            let _ = state.events.try_send(ItemEvent::Quit);
             0
         }
         WM_SETTINGCHANGE => {
