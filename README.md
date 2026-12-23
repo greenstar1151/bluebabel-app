@@ -134,6 +134,6 @@ A trace leaves out the headset's Bluetooth address and name. On macOS only your 
 
 ## License
 
-Licensed under [Apache-2.0](LICENSE).
+Licensed under [Apache-2.0](LICENSE). The Pretendard font files in `assets/fonts` are licensed under the [SIL Open Font License 1.1](packaging/licenses/texts/pretendard/LICENSE).
 
 To view the licenses of the open-source software BlueBabel contains, click the info button at the bottom of the window (or choose **About BlueBabel** from the **BlueBabel** menu on macOS), then click **Open-source licenses**. The same licenses are also in `THIRD-PARTY-LICENSES.txt`, under `Contents/Resources` in the macOS app bundle and at the root of the Windows package.

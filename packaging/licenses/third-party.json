@@ -4467,6 +4467,20 @@
    ]
   },
   {
+   "name": "Pretendard",
+   "version": "1.3.9",
+   "license": "OFL-1.1",
+   "url": "https://github.com/orioncactus/pretendard",
+   "platforms": [
+    "linux",
+    "macos",
+    "windows"
+   ],
+   "texts": [
+    214
+   ]
+  },
+  {
    "name": "proc-macro-crate",
    "version": "3.5.0",
    "license": "MIT OR Apache-2.0",
@@ -4507,7 +4521,7 @@
     "windows"
    ],
    "texts": [
-    214
+    215
    ]
   },
   {
@@ -4521,7 +4535,7 @@
     "windows"
    ],
    "texts": [
-    214
+    215
    ]
   },
   {
@@ -4537,7 +4551,7 @@
    "texts": [
     187,
     188,
-    215
+    216
    ]
   },
   {
@@ -4552,8 +4566,8 @@
    ],
    "texts": [
     6,
-    216,
-    217
+    217,
+    218
    ]
   },
   {
@@ -4568,7 +4582,7 @@
    ],
    "texts": [
     28,
-    218
+    219
    ]
   },
   {
@@ -4580,7 +4594,7 @@
     "linux"
    ],
    "texts": [
-    219
+    220
    ]
   },
   {
@@ -4609,9 +4623,9 @@
     "windows"
    ],
    "texts": [
-    220,
     221,
-    222
+    222,
+    223
    ]
   },
   {
@@ -4625,9 +4639,9 @@
     "windows"
    ],
    "texts": [
-    220,
     221,
-    222
+    222,
+    223
    ]
   },
   {
@@ -4641,9 +4655,9 @@
     "windows"
    ],
    "texts": [
-    220,
-    223,
-    222
+    221,
+    224,
+    223
    ]
   },
   {
@@ -4655,8 +4669,8 @@
     "linux"
    ],
    "texts": [
-    224,
-    225
+    225,
+    226
    ]
   },
   {
@@ -4671,8 +4685,8 @@
    ],
    "texts": [
     1,
-    226,
-    227
+    227,
+    228
    ]
   },
   {
@@ -4814,7 +4828,7 @@
    "texts": [
     6,
     30,
-    228
+    229
    ]
   },
   {
@@ -4827,7 +4841,7 @@
    ],
    "texts": [
     6,
-    229
+    230
    ]
   },
   {
@@ -4842,10 +4856,10 @@
    ],
    "texts": [
     1,
-    230,
     231,
     232,
-    233
+    233,
+    234
    ]
   },
   {
@@ -4859,7 +4873,7 @@
     "windows"
    ],
    "texts": [
-    234
+    235
    ]
   },
   {
@@ -4874,7 +4888,7 @@
    ],
    "texts": [
     113,
-    235
+    236
    ]
   },
   {
@@ -4887,7 +4901,7 @@
    ],
    "texts": [
     6,
-    236
+    237
    ]
   },
   {
@@ -4902,7 +4916,7 @@
    ],
    "texts": [
     6,
-    236
+    237
    ]
   },
   {
@@ -4916,11 +4930,11 @@
     "windows"
    ],
    "texts": [
-    237,
+    238,
     50,
     6,
-    238,
-    239
+    239,
+    240
    ]
   },
   {
@@ -4977,7 +4991,7 @@
     "windows"
    ],
    "texts": [
-    240,
+    241,
     6,
     169,
     2
@@ -4995,7 +5009,7 @@
    ],
    "texts": [
     1,
-    241
+    242
    ]
   },
   {
@@ -5009,7 +5023,7 @@
    ],
    "texts": [
     12,
-    242,
+    243,
     14
    ]
   },
@@ -5024,8 +5038,8 @@
     "windows"
    ],
    "texts": [
-    243,
-    244
+    244,
+    245
    ]
   },
   {
@@ -5039,7 +5053,7 @@
     "windows"
    ],
    "texts": [
-    243
+    244
    ]
   },
   {
@@ -5067,7 +5081,7 @@
    ],
    "texts": [
     6,
-    245
+    246
    ]
   },
   {
@@ -5094,7 +5108,7 @@
    ],
    "texts": [
     6,
-    246
+    247
    ]
   },
   {
@@ -5225,7 +5239,7 @@
    ],
    "texts": [
     28,
-    247
+    248
    ]
   },
   {
@@ -5240,7 +5254,7 @@
    ],
    "texts": [
     1,
-    248
+    249
    ]
   },
   {
@@ -5253,8 +5267,8 @@
     "windows"
    ],
    "texts": [
-    249,
-    250
+    250,
+    251
    ]
   },
   {
@@ -5281,7 +5295,7 @@
    ],
    "texts": [
     6,
-    251
+    252
    ]
   },
   {
@@ -5295,7 +5309,7 @@
     "windows"
    ],
    "texts": [
-    252,
+    253,
     130
    ]
   },
@@ -5323,9 +5337,9 @@
     "windows"
    ],
    "texts": [
-    253,
+    254,
     6,
-    254
+    255
    ]
   },
   {
@@ -5339,7 +5353,7 @@
     "windows"
    ],
    "texts": [
-    255,
+    256,
     6,
     2
    ]
@@ -5357,7 +5371,7 @@
     91,
     107,
     108,
-    256
+    257
    ]
   },
   {
@@ -5375,7 +5389,7 @@
     93,
     107,
     108,
-    256
+    257
    ]
   },
   {
@@ -5389,7 +5403,7 @@
     "windows"
    ],
    "texts": [
-    257
+    258
    ]
   },
   {
@@ -5403,7 +5417,7 @@
     "windows"
    ],
    "texts": [
-    258
+    259
    ]
   },
   {
@@ -5418,7 +5432,7 @@
    ],
    "texts": [
     6,
-    259
+    260
    ]
   },
   {
@@ -5475,7 +5489,7 @@
     "windows"
    ],
    "texts": [
-    260
+    261
    ]
   },
   {
@@ -5489,7 +5503,7 @@
     "windows"
    ],
    "texts": [
-    260
+    261
    ]
   },
   {
@@ -5502,7 +5516,7 @@
    ],
    "texts": [
     6,
-    261
+    262
    ]
   },
   {
@@ -5517,7 +5531,7 @@
    ],
    "texts": [
     6,
-    262
+    263
    ]
   },
   {
@@ -5531,7 +5545,7 @@
    ],
    "texts": [
     6,
-    263
+    264
    ]
   },
   {
@@ -5560,7 +5574,7 @@
     "windows"
    ],
    "texts": [
-    264
+    265
    ]
   },
   {
@@ -5589,7 +5603,7 @@
     "windows"
    ],
    "texts": [
-    265
+    266
    ]
   },
   {
@@ -5603,7 +5617,7 @@
     "windows"
    ],
    "texts": [
-    265
+    266
    ]
   },
   {
@@ -5615,7 +5629,7 @@
     "linux"
    ],
    "texts": [
-    266
+    267
    ]
   },
   {
@@ -5629,7 +5643,7 @@
     "windows"
    ],
    "texts": [
-    267
+    268
    ]
   },
   {
@@ -5643,11 +5657,11 @@
     "windows"
    ],
    "texts": [
-    268,
-    6,
     269,
+    6,
     270,
-    233
+    271,
+    234
    ]
   },
   {
@@ -5660,7 +5674,7 @@
    ],
    "texts": [
     6,
-    271,
+    272,
     133,
     135
    ]
@@ -5706,7 +5720,7 @@
     "windows"
    ],
    "texts": [
-    272
+    273
    ]
   },
   {
@@ -5721,7 +5735,7 @@
    ],
    "texts": [
     6,
-    273
+    274
    ]
   },
   {
@@ -5750,7 +5764,7 @@
    ],
    "texts": [
     6,
-    274
+    275
    ]
   },
   {
@@ -5835,8 +5849,8 @@
     "windows"
    ],
    "texts": [
-    275,
-    276
+    276,
+    277
    ]
   },
   {
@@ -5862,7 +5876,7 @@
     "windows"
    ],
    "texts": [
-    277
+    278
    ]
   },
   {
@@ -5876,7 +5890,7 @@
     "windows"
    ],
    "texts": [
-    277
+    278
    ]
   },
   {
@@ -5921,7 +5935,7 @@
    ],
    "texts": [
     28,
-    247
+    248
    ]
   },
   {
@@ -5936,7 +5950,7 @@
    ],
    "texts": [
     28,
-    247
+    248
    ]
   },
   {
@@ -5950,8 +5964,8 @@
     "windows"
    ],
    "texts": [
-    278,
-    247
+    279,
+    248
    ]
   },
   {
@@ -5966,7 +5980,7 @@
    ],
    "texts": [
     28,
-    247
+    248
    ]
   },
   {
@@ -5980,8 +5994,8 @@
     "windows"
    ],
    "texts": [
-    278,
-    247
+    279,
+    248
    ]
   },
   {
@@ -5995,8 +6009,8 @@
     "windows"
    ],
    "texts": [
-    278,
-    247
+    279,
+    248
    ]
   },
   {
@@ -6010,7 +6024,7 @@
     "windows"
    ],
    "texts": [
-    279
+    280
    ]
   },
   {
@@ -6024,7 +6038,7 @@
     "windows"
    ],
    "texts": [
-    279
+    280
    ]
   },
   {
@@ -6038,8 +6052,8 @@
     "windows"
    ],
    "texts": [
-    279,
-    260
+    280,
+    261
    ]
   },
   {
@@ -6054,8 +6068,8 @@
    ],
    "texts": [
     6,
-    269,
-    280,
+    270,
+    281,
     133
    ]
   },
@@ -6068,9 +6082,9 @@
     "linux"
    ],
    "texts": [
-    281,
     282,
-    283
+    283,
+    284
    ]
   },
   {
@@ -6084,8 +6098,8 @@
     "windows"
    ],
    "texts": [
-    284,
     285,
+    286,
     6,
     118,
     135
@@ -6121,7 +6135,7 @@
    "texts": [
     1,
     2,
-    286
+    287
    ]
   },
   {
@@ -6150,8 +6164,8 @@
     "windows"
    ],
    "texts": [
-    287,
     288,
+    289,
     135
    ]
   },
@@ -6184,7 +6198,7 @@
    ],
    "texts": [
     6,
-    254,
+    255,
     135
    ]
   },
@@ -6230,7 +6244,7 @@
    ],
    "texts": [
     1,
-    230
+    231
    ]
   },
   {
@@ -6259,7 +6273,7 @@
     "windows"
    ],
    "texts": [
-    289,
+    290,
     6,
     70
    ]
@@ -6275,7 +6289,7 @@
     "windows"
    ],
    "texts": [
-    290,
+    291,
     6,
     70
    ]
@@ -6292,8 +6306,8 @@
    ],
    "texts": [
     6,
-    291,
-    292
+    292,
+    293
    ]
   },
   {
@@ -6335,7 +6349,7 @@
     "linux"
    ],
    "texts": [
-    293
+    294
    ]
   },
   {
@@ -6347,8 +6361,8 @@
     "linux"
    ],
    "texts": [
-    293,
-    294
+    294,
+    295
    ]
   },
   {
@@ -6360,7 +6374,7 @@
     "linux"
    ],
    "texts": [
-    293
+    294
    ]
   },
   {
@@ -6372,8 +6386,7 @@
     "linux"
    ],
    "texts": [
-    293,
-    295,
+    294,
     296,
     297,
     298,
@@ -6396,7 +6409,8 @@
     315,
     316,
     317,
-    318
+    318,
+    319
    ]
   },
   {
@@ -6408,9 +6422,9 @@
     "linux"
    ],
    "texts": [
-    293,
-    319,
-    320
+    294,
+    320,
+    321
    ]
   },
   {
@@ -6422,15 +6436,15 @@
     "linux"
    ],
    "texts": [
-    293,
-    321,
+    294,
     322,
     323,
     324,
     325,
     326,
     327,
-    328
+    328,
+    329
    ]
   },
   {
@@ -6442,7 +6456,7 @@
     "linux"
    ],
    "texts": [
-    293
+    294
    ]
   },
   {
@@ -6454,7 +6468,7 @@
     "linux"
    ],
    "texts": [
-    293
+    294
    ]
   },
   {
@@ -6468,8 +6482,8 @@
     "windows"
    ],
    "texts": [
-    329,
-    330
+    330,
+    331
    ]
   },
   {
@@ -6484,7 +6498,7 @@
    ],
    "texts": [
     6,
-    331
+    332
    ]
   },
   {
@@ -6587,7 +6601,7 @@
     "windows"
    ],
    "texts": [
-    332
+    333
    ]
   },
   {
@@ -6599,7 +6613,7 @@
     "windows"
    ],
    "texts": [
-    333,
+    334,
     134
    ]
   },
@@ -6612,7 +6626,7 @@
     "windows"
    ],
    "texts": [
-    333,
+    334,
     134
    ]
   },
@@ -6625,7 +6639,7 @@
     "windows"
    ],
    "texts": [
-    333,
+    334,
     134
    ]
   },
@@ -6638,7 +6652,7 @@
     "windows"
    ],
    "texts": [
-    333,
+    334,
     134
    ]
   },
@@ -6651,7 +6665,7 @@
     "windows"
    ],
    "texts": [
-    333,
+    334,
     134
    ]
   },
@@ -6664,7 +6678,7 @@
     "windows"
    ],
    "texts": [
-    333,
+    334,
     134
    ]
   },
@@ -6677,7 +6691,7 @@
     "windows"
    ],
    "texts": [
-    333,
+    334,
     134
    ]
   },
@@ -6690,7 +6704,7 @@
     "windows"
    ],
    "texts": [
-    333,
+    334,
     134
    ]
   },
@@ -6703,7 +6717,7 @@
     "windows"
    ],
    "texts": [
-    333,
+    334,
     134
    ]
   },
@@ -6716,7 +6730,7 @@
     "windows"
    ],
    "texts": [
-    333,
+    334,
     134
    ]
   },
@@ -6729,7 +6743,7 @@
     "windows"
    ],
    "texts": [
-    333,
+    334,
     134
    ]
   },
@@ -6742,7 +6756,7 @@
     "windows"
    ],
    "texts": [
-    333,
+    334,
     134
    ]
   },
@@ -6755,7 +6769,7 @@
     "windows"
    ],
    "texts": [
-    333,
+    334,
     134
    ]
   },
@@ -6771,7 +6785,7 @@
    ],
    "texts": [
     2,
-    334
+    335
    ]
   },
   {
@@ -6786,7 +6800,7 @@
    ],
    "texts": [
     2,
-    334
+    335
    ]
   },
   {
@@ -6813,9 +6827,9 @@
    ],
    "texts": [
     6,
-    335,
     336,
-    337
+    337,
+    338
    ]
   },
   {
@@ -6828,8 +6842,8 @@
    ],
    "texts": [
     6,
-    335,
-    337
+    336,
+    338
    ]
   },
   {
@@ -6841,8 +6855,8 @@
     "linux"
    ],
    "texts": [
-    338,
-    339
+    339,
+    340
    ]
   },
   {
@@ -6854,10 +6868,10 @@
     "linux"
    ],
    "texts": [
-    340,
     341,
     342,
-    343
+    343,
+    344
    ]
   },
   {
@@ -6869,10 +6883,10 @@
     "linux"
    ],
    "texts": [
-    344,
     345,
     346,
-    347
+    347,
+    348
    ]
   },
   {
@@ -6901,7 +6915,7 @@
     "windows"
    ],
    "texts": [
-    348
+    349
    ]
   },
   {
@@ -6914,8 +6928,8 @@
    ],
    "texts": [
     6,
-    271,
-    349,
+    272,
+    350,
     185
    ]
   },
@@ -6928,7 +6942,7 @@
     "linux"
    ],
    "texts": [
-    350
+    351
    ]
   },
   {
@@ -6969,8 +6983,8 @@
    ],
    "texts": [
     5,
-    351,
-    352
+    352,
+    353
    ]
   },
   {
@@ -6983,8 +6997,8 @@
    ],
    "texts": [
     5,
-    351,
-    352
+    352,
+    353
    ]
   },
   {
@@ -7080,7 +7094,7 @@
     "linux"
    ],
    "texts": [
-    353
+    354
    ]
   },
   {
@@ -7106,7 +7120,7 @@
     "linux"
    ],
    "texts": [
-    354
+    355
    ]
   },
   {
@@ -7118,7 +7132,7 @@
     "linux"
    ],
    "texts": [
-    354
+    355
    ]
   },
   {
@@ -7130,7 +7144,7 @@
     "linux"
    ],
    "texts": [
-    354
+    355
    ]
   },
   {
@@ -7143,7 +7157,7 @@
    ],
    "texts": [
     6,
-    271
+    272
    ]
   },
   {
@@ -7157,9 +7171,9 @@
     "windows"
    ],
    "texts": [
-    355,
     356,
-    357
+    357,
+    358
    ]
   },
   {
@@ -7173,9 +7187,9 @@
     "windows"
    ],
    "texts": [
-    355,
     356,
-    357
+    357,
+    358
    ]
   },
   {
@@ -7216,7 +7230,7 @@
    ],
    "texts": [
     6,
-    358
+    359
    ]
   },
   {
@@ -7229,7 +7243,7 @@
    ],
    "texts": [
     6,
-    359
+    360
    ]
   },
   {
@@ -7283,9 +7297,9 @@
     "linux"
    ],
    "texts": [
-    360,
-    351,
-    352
+    361,
+    352,
+    353
    ]
   },
   {
@@ -7297,7 +7311,7 @@
     "linux"
    ],
    "texts": [
-    360
+    361
    ]
   },
   {
@@ -7323,7 +7337,7 @@
     "linux"
    ],
    "texts": [
-    361
+    362
    ]
   },
   {
@@ -7338,8 +7352,8 @@
    ],
    "texts": [
     6,
-    362,
-    363
+    363,
+    364
    ]
   },
   {
@@ -7353,9 +7367,9 @@
     "windows"
    ],
    "texts": [
-    364,
+    365,
     119,
-    349
+    350
    ]
   },
   {
@@ -7370,11 +7384,11 @@
    ],
    "texts": [
     6,
-    362,
     363,
-    365,
+    364,
+    366,
     148,
-    366
+    367
    ]
   },
   {
@@ -7387,8 +7401,8 @@
    ],
    "texts": [
     5,
-    351,
-    352
+    352,
+    353
    ]
   },
   {
@@ -7631,6 +7645,7 @@
   "Copyright (c) 2019 The CryptoCorrosion Contributors\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.\n",
   "MIT License\n\nCopyright (c) 2017 Emilio Cobos Álvarez\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n",
   "Copyright (c) 2019 Embark Studios\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.\n",
+  "Copyright (c) 2021, Kil Hyung-jin (https://github.com/orioncactus/pretendard),\nwith Reserved Font Name 'Pretendard'.\n\nCopyright 2014-2021 Adobe (http://www.adobe.com/),\nwith Reserved Font Name 'Source'.\nSource is a trademark of Adobe in the United States and/or other countries.\n\nCopyright (c) 2016 The Inter Project Authors (https://github.com/rsms/inter),\nwith Reserved Font Name 'Inter'.\n\nCopyright 2021 The M+ FONTS Project Authors (https://github.com/coz-m/MPLUS_FONTS),\nwith Reserved Font Name 'M PLUS 1'.\n\nThis Font Software is licensed under the SIL Open Font License, Version 1.1.\nThis license is copied below, and is also available with a FAQ at:\nhttps://scripts.sil.org/OFL\n\n\n-----------------------------------------------------------\nSIL OPEN FONT LICENSE Version 1.1 - 26 February 2007\n-----------------------------------------------------------\n\nPREAMBLE\nThe goals of the Open Font License (OFL) are to stimulate worldwide\ndevelopment of collaborative font projects, to support the font creation\nefforts of academic and linguistic communities, and to provide a free and\nopen framework in which fonts may be shared and improved in partnership\nwith others.\n\nThe OFL allows the licensed fonts to be used, studied, modified and\nredistributed freely as long as they are not sold by themselves. The\nfonts, including any derivative works, can be bundled, embedded,\nredistributed and/or sold with any software provided that any reserved\nnames are not used by derivative works. The fonts and derivatives,\nhowever, cannot be released under any other type of license. The\nrequirement for fonts to remain under this license does not apply\nto any document created using the fonts or their derivatives.\n\nDEFINITIONS\n\"Font Software\" refers to the set of files released by the Copyright\nHolder(s) under this license and clearly marked as such. This may\ninclude source files, build scripts and documentation.\n\n\"Reserved Font Name\" refers to any names specified as such after the\ncopyright statement(s).\n\n\"Original Version\" refers to the collection of Font Software components as\ndistributed by the Copyright Holder(s).\n\n\"Modified Version\" refers to any derivative made by adding to, deleting,\nor substituting -- in part or in whole -- any of the components of the\nOriginal Version, by changing formats or by porting the Font Software to a\nnew environment.\n\n\"Author\" refers to any designer, engineer, programmer, technical\nwriter or other person who contributed to the Font Software.\n\nPERMISSION & CONDITIONS\nPermission is hereby granted, free of charge, to any person obtaining\na copy of the Font Software, to use, study, copy, merge, embed, modify,\nredistribute, and sell modified and unmodified copies of the Font\nSoftware, subject to the following conditions:\n\n1) Neither the Font Software nor any of its individual components,\nin Original or Modified Versions, may be sold by itself.\n\n2) Original or Modified Versions of the Font Software may be bundled,\nredistributed and/or sold with any software, provided that each copy\ncontains the above copyright notice and this license. These can be\nincluded either as stand-alone text files, human-readable headers or\nin the appropriate machine-readable metadata fields within text or\nbinary files as long as those fields can be easily viewed by the user.\n\n3) No Modified Version of the Font Software may use the Reserved Font\nName(s) unless explicit written permission is granted by the corresponding\nCopyright Holder. This restriction only applies to the primary font name as\npresented to the users.\n\n4) The name(s) of the Copyright Holder(s) or the Author(s) of the Font\nSoftware shall not be used to promote, endorse or advertise any\nModified Version, except to acknowledge the contribution(s) of the\nCopyright Holder(s) and the Author(s) or with their explicit written\npermission.\n\n5) The Font Software, modified or unmodified, in part or in whole,\nmust be distributed entirely under this license, and must not be\ndistributed under any other license. The requirement for fonts to\nremain under this license does not apply to any document created\nusing the Font Software.\n\nTERMINATION\nThis license becomes null and void if any of the above conditions are\nnot met.\n\nDISCLAIMER\nTHE FONT SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND,\nEXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO ANY WARRANTIES OF\nMERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT\nOF COPYRIGHT, PATENT, TRADEMARK, OR OTHER RIGHT. IN NO EVENT SHALL THE\nCOPYRIGHT HOLDER BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY,\nINCLUDING ANY GENERAL, SPECIAL, INDIRECT, INCIDENTAL, OR CONSEQUENTIAL\nDAMAGES, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING\nFROM, OUT OF THE USE OR INABILITY TO USE THE FONT SOFTWARE OR FROM\nOTHER DEALINGS IN THE FONT SOFTWARE.\n",
   "MIT License\n\nCopyright (c) 2020 Philip Degarmo and other contributors\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n",
   "Copyright (c) 2022-2025 CERN and Inria\nAuthors: Tom Hubrecht and Paul Zimmermann\n\nCopyright (c) 2022-2025 INRIA and CERN.\nAuthors: Paul Zimmermann and Tom Hubrecht.\n\nCopyright (c) 2022-2025 Alexei Sibidanov.\nCopyright (c) 2023-2025 Alexei Sibidanov.\nCopyright (c) 2023 Alexei Sibidanov.\nCopyright (c) 2024 Alexei Sibidanov.\nCopyright (c) 2022-2025 Alexei Sibidanov and Paul Zimmermann\nCopyright (c) 2022-2025 Paul Zimmermann, Tom Hubrecht and Claude-Pierre Jeannerod\nCopyright (c) 2022-2025 Alexei Sibidanov, Paul Zimmermann, Tom Hubrecht and Claude-Pierre Jeannerod.\nCopyright (c) 2023-2025 Paul Zimmermann\n\nThis file is part of the CORE-MATH project\n(https://core-math.gitlabpages.inria.fr/).\n\nPermission is hereby granted, free of charge, to any person obtaining a copy\nof this software and associated documentation files (the \"Software\"), to deal\nin the Software without restriction, including without limitation the rights\nto use, copy, modify, merge, publish, distribute, sublicense, and/or sell\ncopies of the Software, and to permit persons to whom the Software is\nfurnished to do so, subject to the following conditions:\n\nThe above copyright notice and this permission notice shall be included in all\ncopies or substantial portions of the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR\nIMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,\nFITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE\nAUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER\nLIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,\nOUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE\nSOFTWARE.\n",
   "Copyright (c) 2022 Ivan Smirnov\n\nPermission is hereby granted, free of charge, to any\nperson obtaining a copy of this software and associated\ndocumentation files (the \"Software\"), to deal in the\nSoftware without restriction, including without\nlimitation the rights to use, copy, modify, merge,\npublish, distribute, sublicense, and/or sell copies of\nthe Software, and to permit persons to whom the Software\nis furnished to do so, subject to the following\nconditions:\n\nThe above copyright notice and this permission notice\nshall be included in all copies or substantial portions\nof the Software.\n\nTHE SOFTWARE IS PROVIDED \"AS IS\", WITHOUT WARRANTY OF\nANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED\nTO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A\nPARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT\nSHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY\nCLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION\nOF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR\nIN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER\nDEALINGS IN THE SOFTWARE.\n",

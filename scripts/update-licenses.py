@@ -168,7 +168,7 @@ def collect():
     for component in sources["components"]:
         components.append({
             "name": component["name"],
-            "version": toolchain if component.get("toolchain") else None,
+            "version": toolchain if component.get("toolchain") else component.get("version"),
             "license": component["license"],
             "url": component["url"],
             "platforms": sorted(TARGETS),

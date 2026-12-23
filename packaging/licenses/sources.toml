@@ -352,6 +352,15 @@ license = "ISC AND MIT"
 url = "https://lucide.dev"
 texts = ["lucide/LICENSE"]
 
+# The text comes from a later revision than the fonts, which adds the notices of the fonts
+# that Pretendard is made from.
+[[components]]
+name = "Pretendard"
+version = "1.3.9"
+license = "OFL-1.1"
+url = "https://github.com/orioncactus/pretendard"
+texts = ["pretendard/LICENSE"]
+
 # Cargo packages included in the standard library are already dependencies of the app.
 [[components]]
 name = "Rust standard library"
