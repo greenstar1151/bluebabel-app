@@ -296,6 +296,13 @@ impl SonyMdrV2 {
         {
             write.stage = WriteStage::NeedsRead;
         }
+        // Only the verified model is known to answer every query it acknowledges.
+        if flight.purpose == Purpose::NoiseRead(Read::Observe)
+            && self.read == Some(Read::Observe)
+            && !self.profile.is_verified()
+        {
+            out.push(arm(READ_DRAIN, REPLY_MS));
+        }
         self.pump(out);
     }
 
@@ -350,6 +357,16 @@ impl SonyMdrV2 {
             }
             READ_DRAIN if matches!(self.read, Some(Read::Verify(id)) if self.write.is_none_or(|w| w.id != id)) => {
                 self.end(EndReason::Unresponsive, out)
+            }
+            READ_DRAIN if self.read == Some(Read::Observe) => {
+                if self.settings.is_some() && !self.unsettled {
+                    // A notification stated the mode in the meantime.
+                    self.read = None;
+                } else {
+                    self.settings = None;
+                    self.noise_report(None, true, out);
+                }
+                self.pump(out);
             }
             READ_RETRY => {
                 if let Some(write) = &mut self.write
@@ -511,7 +528,7 @@ impl SonyMdrV2 {
     }
 
     fn finish_read(&mut self, read: Read, settings: Option<NoiseSettings>, out: &mut Vec<Effect>) {
-        if matches!(read, Read::Verify(_)) {
+        if matches!(read, Read::Verify(_)) || !self.profile.is_verified() {
             out.push(cancel(READ_DRAIN));
         }
         self.stop_retransmitting(Purpose::NoiseRead(read), out);

@@ -347,6 +347,57 @@ fn a_transition_is_followed_by_a_read_of_the_listed_type() {
 }
 
 #[test]
+fn an_unanswered_noise_query_is_asked_again() {
+    let query = (DATA, vec![0x66, 0x17]);
+    let mut headset = Headset::new(Profile::Family, &[0x6b], &[]);
+    let opened = headset.step(Input::Opened);
+    assert_eq!(headset.requests.last(), Some(&query));
+    assert!(opened.contains(&arm(READ_DRAIN, REPLY_MS)));
+
+    // Without a mode the engine asks again, a limited number of times.
+    let asked = headset.requests.len();
+    for _ in 0..MAX_SETTLE_READS {
+        let late = headset.step(Input::TimerFired(READ_DRAIN));
+        assert_eq!(modes(&late), (None, vec![]));
+        assert!(late.contains(&arm(READ_RETRY, RETRY_MS)));
+        headset.step(Input::TimerFired(READ_RETRY));
+    }
+    let last = headset.step(Input::TimerFired(READ_DRAIN));
+    assert!(!last.contains(&arm(READ_RETRY, RETRY_MS)));
+    let repeats = headset.requests.split_off(asked);
+    assert_eq!(repeats, vec![query; usize::from(MAX_SETTLE_READS)]);
+
+    // A notification still states the mode, and a transition starts the queries again. A
+    // mode that nothing confirms does not stay on display.
+    let push = headset.push(&[0x69, 0x17, 1, 1, 0, 0, 20]);
+    assert_eq!(modes(&push), (Some("cancelling"), ALL.to_vec()));
+    let push = headset.push(&[0x69, 0x17, 0, 1, 1, 0, 20]);
+    assert_eq!(modes(&push), (Some("cancelling"), ALL.to_vec()));
+    headset.step(Input::TimerFired(READ_RETRY));
+    let late = headset.step(Input::TimerFired(READ_DRAIN));
+    assert_eq!(modes(&late), (None, vec![]));
+
+    // A notification during a query answers in its place.
+    headset.step(Input::TimerFired(READ_RETRY));
+    let push = headset.push(&[0x69, 0x17, 1, 1, 1, 0, 20]);
+    assert_eq!(modes(&push), (Some("ambient"), ALL.to_vec()));
+    assert!(headset.step(Input::TimerFired(READ_DRAIN)).is_empty());
+    let push = headset.push(&[0x69, 0x17, 0, 1, 1, 0, 20]);
+    assert!(push.contains(&arm(READ_RETRY, RETRY_MS)));
+}
+
+#[test]
+fn an_answered_noise_query_leaves_no_deadline() {
+    let replies: &[(&[u8], &[u8])] = &[(&[0x66, 0x17], &[0x67, 0x17, 1, 1, 0, 0, 20])];
+    let effects = Headset::new(Profile::Family, &[0x6b], replies).step(Input::Opened);
+    let deadline = effects.iter().rev().find(|effect| match effect {
+        Effect::Arm { key, .. } | Effect::Cancel(key) => key == READ_DRAIN,
+        _ => false,
+    });
+    assert_eq!(deadline, Some(&cancel(READ_DRAIN)));
+}
+
+#[test]
 fn a_model_without_noise_control_is_not_asked_for_a_mode() {
     // The headset answers the query with a plausible state.
     let replies: &[(&[u8], &[u8])] = &[
