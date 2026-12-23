@@ -86,6 +86,10 @@ use crate::{
 /// [`VirtualList`](crate::VirtualList) or a nested region that is a tab stop,
 /// because gpui-base does not know where they are.
 ///
+/// A control that scrolls into view stops clear of the track insets. One that
+/// is already inside the region stays where it is, even behind an inset:
+/// gpui-base compares it with the whole region and sees no need to scroll.
+///
 /// Content without focusable controls, such as a long text, can only be read
 /// to its end with the keyboard when the region itself is a tab stop. See
 /// [`keyboard_scroll`](Self::keyboard_scroll).
