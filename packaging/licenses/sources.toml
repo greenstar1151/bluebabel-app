@@ -1,0 +1,367 @@
+# License data that scripts/update-licenses.py cannot read from Cargo packages.
+# Text paths are relative to the `texts` directory.
+
+# License texts for packages that do not include one, taken from their source
+# repositories. A package under a choice of licenses has the text of at least one of them.
+[[packages]]
+names = ["block2", "objc-sys", "objc2", "objc2-encode", "objc2-foundation"]
+texts = ["objc2/LICENSE.txt", "objc2/LICENSE-MIT.txt"]
+
+[[packages]]
+names = [
+    "dispatch2",
+    "objc2-app-kit",
+    "objc2-cloud-kit",
+    "objc2-core-data",
+    "objc2-core-foundation",
+    "objc2-core-graphics",
+    "objc2-core-image",
+    "objc2-core-text",
+    "objc2-core-video",
+    "objc2-metal",
+    "objc2-quartz-core",
+    "objc2-security",
+    "objc2-uniform-type-identifiers",
+    "objc2-user-notifications",
+]
+texts = ["Apache-2.0.txt", "objc2/LICENSE.txt", "objc2/LICENSE-MIT.txt"]
+
+[[packages]]
+names = ["gpui-kit"]
+texts = ["gpui-kit/LICENSE-APACHE"]
+
+[[packages]]
+names = ["lyon_path"]
+texts = ["lyon/LICENSE-MIT"]
+
+[[packages]]
+names = ["mac"]
+texts = ["Apache-2.0.txt"]
+
+[[packages]]
+names = ["pathfinder_geometry", "pathfinder_simd"]
+texts = ["pathfinder/LICENSE-MIT"]
+
+[[packages]]
+names = ["profiling", "profiling-procmacros"]
+texts = ["profiling/LICENSE-MIT"]
+
+[[packages]]
+names = ["seahash"]
+texts = ["seahash/LICENSE"]
+
+[[packages]]
+names = ["svg_fmt"]
+texts = ["svg_fmt/LICENSE"]
+
+[[packages]]
+names = ["taffy"]
+texts = ["taffy/LICENSE"]
+
+[[packages]]
+names = ["zed-xim-ctext", "zed-xim-parser"]
+texts = ["xim-rs/LICENSE"]
+
+# Packages that contain software from elsewhere, with a license expression that covers it
+# when Cargo metadata does not. scripts/update-licenses.py extracts licenses quoted in
+# full in source files; where a source file only names the original project, its license
+# text is copied into `texts` and listed here.
+[[packages]]
+names = ["accesskit", "accesskit_atspi_common", "accesskit_consumer", "accesskit_windows"]
+license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+texts = [
+    "accesskit/AUTHORS",
+    "accesskit/LICENSE-APACHE",
+    "accesskit/LICENSE-MIT",
+    "accesskit/LICENSE.chromium",
+]
+
+[[packages]]
+names = ["accesskit_macos"]
+license = "(MIT OR Apache-2.0) AND BSD-3-Clause AND MIT"
+texts = [
+    "accesskit/AUTHORS",
+    "accesskit/LICENSE-APACHE",
+    "accesskit/LICENSE-MIT",
+    "accesskit/LICENSE.chromium",
+    "objc2/LICENSE.txt",
+]
+
+[[packages]]
+names = ["accesskit_unix"]
+license = "(MIT OR Apache-2.0) AND MIT"
+texts = [
+    "accesskit/AUTHORS",
+    "accesskit/LICENSE-APACHE",
+    "accesskit/LICENSE-MIT",
+    "zbus/LICENSE-MIT",
+]
+
+[[packages]]
+names = ["core_maths"]
+texts = ["rust/LICENSE-MIT"]
+
+[[packages]]
+names = ["exr"]
+texts = ["openexr/LICENSE.md"]
+
+[[packages]]
+names = ["fontdb"]
+texts = ["font-kit/LICENSE-MIT", "rust/LICENSE-MIT"]
+
+[[packages]]
+names = ["freetype-sys"]
+license = "MIT AND FTL AND Zlib AND MIT-open-group"
+texts = ["freetype/FTL.TXT", "freetype/ACKNOWLEDGMENT"]
+
+[[packages]]
+names = ["futures-channel"]
+license = "(MIT OR Apache-2.0) AND BSD-2-Clause"
+
+[[packages]]
+names = ["gpui"]
+license = "Apache-2.0 AND MIT"
+texts = ["windows-terminal/LICENSE", "taffy/LICENSE"]
+
+[[packages]]
+names = ["gpui-base"]
+license = "Apache-2.0 AND BSD-3-Clause AND MIT"
+texts = ["d3-sankey/LICENSE", "html5minify/LICENSE"]
+
+[[packages]]
+names = ["gpui_http_client"]
+license = "Apache-2.0 AND MIT"
+texts = ["isahc/LICENSE"]
+
+[[packages]]
+names = ["gpui_platform_apple"]
+license = "Apache-2.0 AND MIT"
+texts = ["slug/LICENSE-MIT"]
+
+[[packages]]
+names = ["gpui_platform_linux"]
+license = "Apache-2.0 AND BSD-3-Clause"
+texts = ["chromium/LICENSE"]
+
+[[packages]]
+names = ["gpui_platform_macos"]
+license = "Apache-2.0 AND MIT"
+texts = ["display-link/LICENSE-MIT"]
+
+[[packages]]
+names = ["gpui_platform_windows"]
+license = "Apache-2.0 AND MIT"
+texts = ["windows-classic-samples/LICENSE"]
+
+[[packages]]
+names = ["gpui_renderer_d3d11", "gpui_renderer_wgpu"]
+license = "Apache-2.0 AND MIT"
+texts = ["slug/LICENSE-MIT", "windows-terminal/LICENSE"]
+
+[[packages]]
+names = ["harfrust"]
+license = "MIT AND MIT-Modern-Variant AND Unicode-3.0"
+texts = ["harfrust/LICENSE", "harfbuzz/COPYING", "ms-use/COPYING", "Unicode-3.0.txt"]
+
+[[packages]]
+names = ["image"]
+license = "(MIT OR Apache-2.0) AND IJG"
+texts = ["libjpeg/ACKNOWLEDGMENT"]
+
+[[packages]]
+names = ["image-webp"]
+license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+texts = ["libwebp/COPYING"]
+
+[[packages]]
+names = ["jiff"]
+license = "(Unlicense OR MIT) AND MIT AND Unicode-3.0"
+texts = ["temporal-polyfill/LICENSE", "Unicode-3.0.txt"]
+
+[[packages]]
+names = ["jiff-core"]
+license = "(Unlicense OR MIT) AND MIT"
+texts = ["eaf/MIT.txt"]
+
+[[packages]]
+names = ["kurbo"]
+license = "Apache-2.0 AND MIT"
+texts = ["fonttools/LICENSE"]
+
+[[packages]]
+names = ["libm"]
+license = "MIT AND SunPro AND BSD-2-Clause"
+texts = ["core-math/cbrt.txt"]
+
+[[packages]]
+names = ["lyon_geom"]
+license = "(MIT OR Apache-2.0) AND MIT"
+texts = ["lyon/LICENSE-MIT", "paper.js/LICENSE.txt"]
+
+[[packages]]
+names = ["markdown"]
+license = "MIT AND Unicode-3.0"
+texts = ["Unicode-3.0.txt"]
+
+[[packages]]
+names = ["num-bigint", "num-bigint-dig"]
+license = "(MIT OR Apache-2.0) AND BSD-3-Clause"
+texts = ["go/LICENSE"]
+
+[[packages]]
+names = ["oo7"]
+texts = ["librespot/LICENSE"]
+
+[[packages]]
+names = ["open"]
+license = "MIT AND Apache-2.0"
+texts = ["alacritty/LICENSE-APACHE"]
+
+[[packages]]
+names = ["png"]
+license = "(MIT OR Apache-2.0) AND MIT"
+texts = ["oxipng/LICENSE"]
+
+[[packages]]
+names = ["pxfm"]
+license = "(BSD-3-Clause OR Apache-2.0) AND MIT"
+texts = ["core-math/pxfm.txt"]
+
+[[packages]]
+names = ["read-fonts"]
+license = "(MIT OR Apache-2.0) AND FTL AND MIT AND MIT-Modern-Variant"
+texts = [
+    "freetype/FTL.TXT",
+    "freetype/ACKNOWLEDGMENT",
+    "harfbuzz/COPYING",
+    "fonttools/LICENSE",
+]
+
+[[packages]]
+names = ["resvg"]
+license = "(Apache-2.0 OR MIT) AND BSD-2-Clause AND W3C-20150513"
+texts = ["gaussianiir/BSD_simplified.txt", "w3c/filter-effects.txt", "w3c/LICENSE"]
+
+[[packages]]
+names = ["simd-adler32"]
+license = "MIT AND BSD-3-Clause"
+texts = ["chromium/LICENSE"]
+
+[[packages]]
+names = ["skrifa"]
+license = "(MIT OR Apache-2.0) AND FTL AND BSD-3-Clause"
+texts = ["freetype/FTL.TXT", "freetype/ACKNOWLEDGMENT", "skia/LICENSE"]
+
+[[packages]]
+names = ["spirv"]
+license = "Apache-2.0 AND MIT-Khronos-old"
+texts = ["rspirv/LICENSE", "spirv-headers/LICENSE"]
+
+[[packages]]
+names = ["svgtypes"]
+license = "(Apache-2.0 OR MIT) AND W3C-20150513"
+texts = ["w3c/css-color.txt", "w3c/LICENSE"]
+
+[[packages]]
+names = ["swash"]
+license = "(Apache-2.0 OR MIT) AND MIT-Modern-Variant AND Unicode-3.0"
+texts = ["harfbuzz/COPYING", "Unicode-3.0.txt"]
+
+[[packages]]
+names = ["tiff"]
+texts = ["packbits/LICENSE"]
+
+[[packages]]
+names = ["ttf-parser"]
+license = "(MIT OR Apache-2.0) AND MIT AND MIT-Modern-Variant"
+texts = ["rustybuzz/LICENSE", "harfbuzz/COPYING"]
+
+[[packages]]
+names = [
+    "unicode-bidi",
+    "unicode-id",
+    "unicode-script",
+    "unicode-segmentation",
+    "unicode-vo",
+    "unicode-width",
+]
+license = "(MIT OR Apache-2.0) AND Unicode-3.0"
+texts = ["Unicode-3.0.txt"]
+
+[[packages]]
+names = ["unicode-linebreak"]
+license = "Apache-2.0 AND Unicode-3.0"
+texts = ["Unicode-3.0.txt"]
+
+[[packages]]
+names = ["wayland-protocols", "wayland-protocols-wlr"]
+license = "MIT AND HPND-sell-variant"
+
+[[packages]]
+names = ["wayland-protocols-plasma"]
+license = "MIT AND LGPL-2.1-or-later"
+texts = ["plasma-wayland-protocols/COPYRIGHT"]
+
+[[packages]]
+names = ["winnow"]
+texts = ["nom/LICENSE"]
+
+[[packages]]
+names = ["x11rb"]
+license = "(MIT OR Apache-2.0) AND X11"
+texts = ["libxcb-cursor/COPYING", "xcb-proto/COPYING"]
+
+[[packages]]
+names = ["x11rb-protocol"]
+license = "(MIT OR Apache-2.0) AND X11"
+texts = ["xcb-proto/COPYING"]
+
+[[packages]]
+names = ["xcursor"]
+license = "MIT AND HPND-sell-variant"
+texts = ["libxcursor/COPYING"]
+
+[[packages]]
+names = ["xkbcommon"]
+license = "MIT AND MIT-open-group AND HPND"
+
+[[packages]]
+names = ["yazi"]
+license = "(Apache-2.0 OR MIT) AND MIT"
+texts = ["libdeflate/COPYING", "miniz_oxide/LICENSE"]
+
+[[packages]]
+names = ["zbus", "zgvariant", "zvariant"]
+license = "MIT AND LGPL-2.1-or-later"
+texts = ["glib/COPYRIGHT", "LGPL-2.1.txt"]
+
+[[packages]]
+names = ["zune-inflate"]
+license = "(MIT OR Apache-2.0 OR Zlib) AND MIT"
+texts = ["zune-image/LICENSE.md", "zune-image/LICENSE-ZLIB", "libdeflate/COPYING"]
+
+[[packages]]
+names = ["zune-jpeg"]
+license = "(MIT OR Apache-2.0 OR Zlib) AND IJG AND CC-BY-SA-3.0"
+texts = ["libjpeg/README.ijg", "libjpeg/ACKNOWLEDGMENT", "stack-overflow/transpose.txt"]
+
+# Software the app contains that is not a Cargo package.
+[[components]]
+name = "Lucide"
+license = "ISC AND MIT"
+url = "https://lucide.dev"
+texts = ["lucide/LICENSE"]
+
+# Cargo packages included in the standard library are already dependencies of the app.
+[[components]]
+name = "Rust standard library"
+toolchain = true
+license = "(MIT OR Apache-2.0) AND Unicode-3.0 AND Apache-2.0 WITH LLVM-exception"
+url = "https://github.com/rust-lang/rust"
+texts = [
+    "rust/COPYRIGHT",
+    "rust/LICENSE-MIT",
+    "Apache-2.0.txt",
+    "rust/LLVM-exception.txt",
+    "rust/Unicode-3.0.txt",
+]

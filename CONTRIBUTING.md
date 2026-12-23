@@ -11,3 +11,9 @@ Keep the specification, schema, examples and [conformance cases](spec/0.2/confor
 Identify the model, firmware, host platform and how the observation was obtained. For a write, include the requested change and the device's subsequent report. Label synthetic traces and distinguish observed behavior from an inference. If captures are shared, trim them to the exchange under discussion and remove pairing keys, device addresses, serial numbers and personal device names.
 
 On macOS and Windows the app can [record a session](README.md#record-a-session) as a trace that replays through the plugin's engine. A trace already leaves out the device address and name. Its bytes are kept as exchanged, because an edited frame no longer replays, so look for a serial number in the trace before sharing it.
+
+## Changing a dependency
+
+After changing a dependency or the Rust toolchain in `rust-toolchain.toml`, refresh `packaging/licenses/third-party.json` from the repository root with `python3 scripts/update-licenses.py` and commit the result. The script requires Python 3.11 or newer and Cargo. CI runs `python3 scripts/update-licenses.py --check` to verify that the committed file is up to date.
+
+The script collects license files and full license texts quoted in source comments, and fails if a package has neither. It cannot find third-party code that a package's source only names without quoting the license text. When a license text is missing, copy it from the original project into `packaging/licenses/texts/`, list it in `packaging/licenses/sources.toml` with a `license` expression that covers it if the package's metadata does not, and run the script again. Commit those files along with `packaging/licenses/third-party.json`.

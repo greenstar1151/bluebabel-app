@@ -1,0 +1,3 @@
+The matrix transposition for AVX2 is adapted from an answer by Paul R on Stack Overflow,
+https://stackoverflow.com/a/25625919, which is available under CC BY-SA 3.0,
+https://creativecommons.org/licenses/by-sa/3.0/.
