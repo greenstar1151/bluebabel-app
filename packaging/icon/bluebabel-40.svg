@@ -1,0 +1,14 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="40" height="40" viewBox="0 0 40 40">
+  <!-- For 40 pixels only: the tile fills the canvas. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4a8cff"/>
+      <stop offset=".45" stop-color="#1f63f2"/>
+      <stop offset="1" stop-color="#0a3fd0"/>
+    </linearGradient>
+  </defs>
+  <rect x="0" y="0" width="40" height="40" rx="8.75" fill="url(#tile)"/>
+  <path fill="#78a8ff" d="M27.5 29.439L25.541 31.656L20 26.115L20 25.284L21.662 23.898L22.77 23.344L25.541 26.115L27.5 26.115Z"/>
+  <path fill="#b4d0ff" d="M12.5 29.439L12.5 26.115L14.459 26.115L17.23 23.344L22.77 23.344L20 26.115L14.459 31.656Z"/>
+  <path fill="#fff" d="M24.393 8.344L32.23 16.18L32.23 20.574L35 23.344L35 28.885L32.23 31.656L25.541 31.656L25.541 26.115L28.311 23.344L28.311 17.803L22.77 12.262L17.23 12.262L11.689 17.803L11.689 23.344L14.459 26.115L14.459 31.656L7.77 31.656L5 28.885L5 23.344L7.77 20.574L7.77 16.18L15.607 8.344Z"/>
+</svg>

@@ -1,4 +1,4 @@
-"""Renders the drawings in packaging/icon to the image files the Windows build uses.
+"""Renders the drawings in packaging/icon to the images each platform's app uses.
 
 Needs `rsvg-convert` from librsvg. Run it after changing a drawing, and commit the images.
 """
@@ -11,8 +11,6 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 DRAWINGS = ROOT / "packaging" / "icon"
 WINDOWS = ROOT / "packaging" / "windows"
-# The largest size the small drawing is meant for.
-SMALL = 40
 EXECUTABLE_SIZES = [16, 20, 24, 32, 40, 48, 64, 256]
 # The sizes Windows asks of every packaged app.
 PACKAGE_SIZES = [16, 24, 32, 48, 256]
@@ -22,12 +20,14 @@ SCALES = [100, 200, 400]
 def render(size, canvas=None):
     """Returns a PNG of the icon `size` pixels wide, centred on a transparent canvas."""
     canvas = canvas or size
-    name = "bluebabel-small.svg" if size <= SMALL else "bluebabel.svg"
+    drawing = DRAWINGS / f"bluebabel-{size}.svg"
+    if not drawing.exists():
+        drawing = DRAWINGS / "bluebabel.svg"
     margin = (canvas - size) // 2
     return subprocess.check_output([
         "rsvg-convert", f"--width={size}", f"--height={size}",
         f"--page-width={canvas}", f"--page-height={canvas}", f"--left={margin}", f"--top={margin}",
-        DRAWINGS / name,
+        drawing,
     ])
 
 
@@ -44,7 +44,7 @@ def ico(sizes):
     return directory + b"".join(images)
 
 
-def main():
+def render_windows():
     (WINDOWS / "bluebabel.ico").write_bytes(ico(EXECUTABLE_SIZES))
     assets = WINDOWS / "Assets"
     for size in PACKAGE_SIZES:
@@ -61,6 +61,6 @@ def main():
 
 if __name__ == "__main__":
     try:
-        main()
+        render_windows()
     except (OSError, subprocess.CalledProcessError) as error:
         sys.exit(str(error))
