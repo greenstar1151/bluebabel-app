@@ -130,7 +130,7 @@ cargo run --locked -- --trace-sessions "$PWD\traces"
 
 Each connection that reaches a device plugin writes one JSON Lines file to that directory, named after the plugin, the model and the start time. The first line names the plugin, the model and the discovery facts that selected it. Every other line holds one input the engine received, the milliseconds elapsed since the first input, and the effects the engine returned. This is the record the specification asks for under [deterministic replay](spec/0.2/conformance.md#failure-and-replay). Delivering the same inputs to the same engine must reproduce the effects, and [`Trace::replay`](src/trace.rs) checks a trace against the registered plugins.
 
-A trace leaves out the headset's Bluetooth address and name. On macOS only your user account can read the file, and on Windows the file takes the access rules of its directory. A trace does hold every byte exchanged with the headset, and a headset can report identifiers such as its serial number in those bytes, so check a trace before you share it. If the trace file cannot be created, the connection does not start.
+BlueBabel adds neither the headset's Bluetooth address nor its name to a trace. On macOS only your user account can read the file, and on Windows the file takes the access rules of its directory. A trace does hold every byte exchanged with the headset, and a headset can report identifiers such as its serial number, name or Bluetooth address in those bytes, so check a trace before you share it. If the trace file cannot be created, the connection does not start.
 
 ## License
 

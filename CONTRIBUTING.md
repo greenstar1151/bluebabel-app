@@ -10,7 +10,9 @@ Keep the specification, schema, examples and [conformance cases](spec/0.2/confor
 
 Identify the model, firmware, host platform and how the observation was obtained. For a write, include the requested change and the device's subsequent report. Label synthetic traces and distinguish observed behavior from an inference. If captures are shared, trim them to the exchange under discussion and remove pairing keys, device addresses, serial numbers and personal device names.
 
-On macOS and Windows the app can [record a session](README.md#record-a-session) as a trace that replays through the plugin's engine. A trace already leaves out the device address and name. Its bytes are kept as exchanged, because an edited frame no longer replays, so look for a serial number in the trace before sharing it.
+A layout or value taken from a public implementation is not device evidence. State that it has not been observed on a device wherever it is documented, and keep write level `none` for the models it covers. Write your own code from the protocol facts rather than copying code, tables or captures from another project.
+
+On macOS and Windows the app can [record a session](README.md#record-a-session) as a trace that replays through the plugin's engine. BlueBabel adds neither the device address nor the device name to a trace, but it keeps the exchanged bytes unchanged, because an edited frame no longer replays. A device can report its address, name or serial number in those bytes, so look for them before sharing the trace.
 
 ## Changing a dependency
 
