@@ -295,11 +295,14 @@ impl GalaxyBuds {
 
         for (id, payload) in frames {
             match (id, payload.as_slice()) {
-                (STATUS, [_, left, right, _, _, placement, case, charging, ..]) => {
+                (STATUS, [_, left, right, _, _, placement, case, tail @ ..]) => {
                     self.mark_observed(&mut became_ready, &mut effects);
                     self.levels = [*left, *right, *case];
-                    self.earbuds_charging = Some(*charging);
-                    self.case_charging = Some(*charging & CASE_CHARGING != 0);
+                    // A report can end before the flags.
+                    if let Some(charging) = tail.first() {
+                        self.earbuds_charging = Some(*charging);
+                        self.case_charging = Some(*charging & CASE_CHARGING != 0);
+                    }
                     effects.push(self.battery());
                     self.observe_placement(Some(*placement), None, &mut effects);
                     self.refresh_restrictions(&mut effects);
@@ -620,7 +623,7 @@ mod tests {
     }
 
     fn opened_with(report: &[u8]) -> Box<dyn Engine> {
-        let mut engine = create_engine("buds4-pro").unwrap();
+        let mut engine = create_engine("family").unwrap();
         engine.step(Input::Opened);
         engine.step(Input::Received(report));
         Box::new(engine)
@@ -643,7 +646,7 @@ mod tests {
     fn placement_is_published_when_a_report_changes_it() {
         use PlacementState::{InCase, Removed, Worn};
 
-        let mut engine = create_engine("buds4-pro").unwrap();
+        let mut engine = create_engine("family").unwrap();
         engine.step(Input::Opened);
         let first = engine.step(Input::Received(&extended_status(0x11, 1, 0)));
         assert_eq!(published(&first), [placement([Worn, Worn]), noise(1)]);
@@ -791,7 +794,7 @@ mod tests {
         let mut payload = extended_payload_from(ids);
         (payload[2], payload[3], payload[6]) = (96, 42, 0x12);
         (payload[12], payload[43]) = (mode, LEFT_CHARGING);
-        let mut engine = create_engine("buds4-pro").unwrap();
+        let mut engine = create_engine("family").unwrap();
         engine.step(Input::Opened);
         let effects = engine.step(Input::Received(&test_frame(EXTENDED_STATUS, &payload, 0)));
         (Box::new(engine), effects)
@@ -969,7 +972,7 @@ mod tests {
     #[test]
     fn opens_passively_and_waits_for_valid_device_observations() {
         assert!(create_engine("other").is_none());
-        let mut engine = create_engine("buds4-pro").unwrap();
+        let mut engine = create_engine("family").unwrap();
         assert_eq!(
             engine.step(Input::Opened),
             [Effect::Arm {
@@ -982,7 +985,7 @@ mod tests {
             (ACK, 1),
             (ACK, 2),
             (DEBUG_ALL_DATA, 22),
-            (STATUS, 7),
+            (STATUS, 6),
             (EXTENDED_STATUS, 13),
             (MODE_UPDATE, 0),
         ] {
@@ -1028,7 +1031,7 @@ mod tests {
 
     #[test]
     fn silent_device_ends_session_when_handshake_timer_fires() {
-        let mut silent = create_engine("buds4-pro").unwrap();
+        let mut silent = create_engine("family").unwrap();
         assert_eq!(
             silent.step(Input::Opened),
             [Effect::Arm {
@@ -1047,11 +1050,11 @@ mod tests {
                 .is_empty()
         );
 
-        let mut noisy = create_engine("buds4-pro").unwrap();
+        let mut noisy = create_engine("family").unwrap();
         noisy.step(Input::Opened);
         assert!(
             noisy
-                .step(Input::Received(&test_frame(STATUS, &[0; 7], 0)))
+                .step(Input::Received(&test_frame(STATUS, &[0; 6], 0)))
                 .is_empty()
         );
         assert!(
@@ -1067,7 +1070,7 @@ mod tests {
 
     #[test]
     fn handshake_timer_callback_after_readiness_is_ignored() {
-        let mut engine = create_engine("buds4-pro").unwrap();
+        let mut engine = create_engine("family").unwrap();
         assert_eq!(
             engine.step(Input::Opened),
             [Effect::Arm {
@@ -1101,7 +1104,7 @@ mod tests {
     fn an_extended_status_replaces_what_it_states_and_keeps_the_rest() {
         use Component::{Case, Left, Right};
 
-        let mut engine = create_engine("buds4-pro").unwrap();
+        let mut engine = create_engine("family").unwrap();
         engine.step(Input::Opened);
         let short = test_frame(STATUS, &[1, 50, 62, 1, 1, 0, 80, 0x15], 0);
         let effects = engine.step(Input::Received(&short));
@@ -1180,7 +1183,7 @@ mod tests {
     fn charging_is_unknown_until_a_report_states_it() {
         use Component::{Case, Left, Right};
 
-        let mut engine = create_engine("buds4-pro").unwrap();
+        let mut engine = create_engine("family").unwrap();
         engine.step(Input::Opened);
 
         // An extended status cut short of the flags states no charging.
@@ -1229,6 +1232,26 @@ mod tests {
     }
 
     #[test]
+    fn a_short_status_without_charging_flags_still_states_the_rest() {
+        let mut engine = create_engine("family").unwrap();
+        engine.step(Input::Opened);
+        let report = test_frame(STATUS, &[1, 96, 42, 1, 1, 0x13, 71], 0);
+        assert_eq!(
+            engine.step(Input::Received(&report)),
+            [
+                Effect::Cancel(HANDSHAKE.into()),
+                battery(&[
+                    (Component::Left, 96, None),
+                    (Component::Right, 42, None),
+                    (Component::Case, 71, None),
+                ]),
+                placement([PlacementState::Worn, PlacementState::InCase]),
+                Effect::Ready,
+            ]
+        );
+    }
+
+    #[test]
     fn decodes_firmware_from_debug_all_data() {
         let mut engine = opened_with(&extended_status(0x11, 1, 0));
 
@@ -1248,7 +1271,7 @@ mod tests {
 
     #[test]
     fn mode_write_confirms_via_ack_or_notification_and_reports_divergence() {
-        let mut engine = create_engine("buds4-pro").unwrap();
+        let mut engine = create_engine("family").unwrap();
         engine.step(Input::Opened);
         assert_eq!(
             engine.step(Input::SetMode {
@@ -1340,7 +1363,7 @@ mod tests {
 
     #[test]
     fn stale_extended_status_does_not_fail_an_in_flight_write() {
-        let mut engine = create_engine("buds4-pro").unwrap();
+        let mut engine = create_engine("family").unwrap();
         engine.step(Input::Opened);
 
         let extended = extended_status(0x11, 0, 0);

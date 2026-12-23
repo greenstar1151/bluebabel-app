@@ -33,7 +33,7 @@ fn recorded_extended_status_reports_readings_and_becomes_ready_across_chunk_size
     assert!(!stream.is_empty());
 
     for chunk_size in [1, 2, 3, 7, stream.len()] {
-        let mut engine = create_engine("buds4-pro").unwrap();
+        let mut engine = create_engine("family").unwrap();
         let opened = engine.step(Input::Opened);
         let [
             Effect::Arm {
@@ -112,7 +112,7 @@ fn recorded_extended_status_reports_readings_and_becomes_ready_across_chunk_size
 #[test]
 fn mode_write_after_recorded_status_sends_expected_bytes_and_confirms() {
     let stream: Vec<u8> = recorded_frames().into_iter().flatten().collect();
-    let mut engine = create_engine("buds4-pro").unwrap();
+    let mut engine = create_engine("family").unwrap();
     engine.step(Input::Opened);
     engine.step(Input::Received(&stream));
 

@@ -3,6 +3,6 @@ id = "galaxy-buds"
 version = "0.1.0"
 
 [[model]]
-id = "buds4-pro"
+id = "family"
 service_uuid = "2e73a4ad-332d-41fc-90e2-16bef06523f2"
-pnp = { source = "bluetooth", vendor = 0x0075, product = 0xa013 }
+pnp = { source = "bluetooth", vendor = 0x0075 }
