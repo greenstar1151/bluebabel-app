@@ -1,9 +1,11 @@
 use super::*;
 use bluebabel_device_contract::{Noise, Restriction, WriteLevel};
 
+mod family;
+
 #[test]
 fn lost_ack_reuses_the_sequence_and_ends_at_the_attempt_limit() {
-    let mut engine = SonyMdrV2::new();
+    let mut engine = SonyMdrV2::new(Profile::Wh1000Xm6);
     let opened = engine.step(Input::Opened);
     let send = Effect::Send(tandem::encode(DATA, 0, &[0, 0]));
     assert!(opened.contains(&send));
@@ -24,7 +26,7 @@ fn lost_ack_reuses_the_sequence_and_ends_at_the_attempt_limit() {
 
 #[test]
 fn unsupported_dialect_terminates_before_the_next_frame_in_the_stream() {
-    let mut engine = SonyMdrV2::new();
+    let mut engine = SonyMdrV2::new(Profile::Wh1000Xm6);
     engine.step(Input::Opened);
     let stream = [
         tandem::encode(DATA, 1, &[0x01, 0, 0x40, 0x10]),
@@ -42,7 +44,7 @@ fn unsupported_dialect_terminates_before_the_next_frame_in_the_stream() {
 
 #[test]
 fn missing_support_suppresses_unsolicited_battery_and_mode_reports() {
-    let mut engine = SonyMdrV2::new();
+    let mut engine = SonyMdrV2::new(Profile::Wh1000Xm6);
     engine.step(Input::Opened);
     let protocol = tandem::encode(DATA, 0, &[0x01, 0, 3, 0, 0x30, 0x32, 0, 1]);
     engine.step(Input::Received(&protocol));
@@ -68,7 +70,7 @@ fn missing_support_suppresses_unsolicited_battery_and_mode_reports() {
 // Start at the first type-0x19 GET. The recorded integration test exercises the
 // handshake that selects this layout and enters the same state.
 fn probing_noise() -> SonyMdrV2 {
-    let mut engine = SonyMdrV2::new();
+    let mut engine = SonyMdrV2::new(Profile::Wh1000Xm6);
     engine.phase = Phase::Ready;
     engine.features.noise = Layout::Known(0x19);
     engine.read_noise(Read::Observe, &mut Vec::new());
@@ -216,7 +218,7 @@ fn reads_for_a_device_that_does_not_settle_are_bounded() {
 #[test]
 fn a_delayed_optional_read_keeps_the_session_and_observations_live() {
     let mut engine = probing_noise();
-    engine.features.battery = Layout::Known(0);
+    engine.features.batteries[0] = Some(0);
     let notification = engine.step(Input::Received(&tandem::encode(DATA, 1, AMBIENT_PUSH)));
     assert!(notification.iter().any(|e| matches!(e, Effect::Publish(Section::Noise(n))
         if n.current.as_deref() == Some("ambient") && n.options.len() == 3 && n.options.iter().all(|o| o.write == WriteLevel::None))));
@@ -267,15 +269,14 @@ fn an_unsettled_verification_is_retried_until_expiry() {
 }
 
 #[test]
-fn other_advertised_layouts_remain_available_without_probes_or_controls() {
-    let mut engine = SonyMdrV2::new();
-    engine.features = Features::from_table(&[0x21, 0xff, 0x6b, 0xff], false);
+fn a_listed_noise_function_without_a_decoder_stays_available_without_probes_or_controls() {
+    let mut engine = SonyMdrV2::new(Profile::Wh1000Xm6);
+    engine.features = Features::from_table(Profile::Wh1000Xm6, &[0x6a, 0xff], false);
     let mut out = Vec::new();
     engine.ready(&mut out);
     engine.pump(&mut out);
     assert!(!out.iter().any(|e| matches!(e, Effect::Send(_))));
     assert!(out.iter().any(|e| matches!(e, Effect::Publish(Section::Noise(n)) if n.availability == Availability::Available && n.options.is_empty())));
-    assert!(out.iter().any(|e| matches!(e, Effect::Publish(Section::Battery(b)) if b.availability == Availability::Available && b.readings.is_empty())));
 }
 
 #[test]
@@ -332,9 +333,9 @@ const REMOVED_SIGNAL: &[u8] = &[0xf5, 0x10, 1, 1];
 
 #[test]
 fn wear_support_needs_the_second_table() {
-    assert!(Features::from_table(&[0xf1, 0x3a], true).wear);
-    assert!(!Features::from_table(&[0xf1, 0x3a], false).wear);
-    assert!(!Features::from_table(&[0x6d, 0x0b], true).wear);
+    assert!(Features::from_table(Profile::Wh1000Xm6, &[0xf1, 0x3a], true).wear);
+    assert!(!Features::from_table(Profile::Wh1000Xm6, &[0xf1, 0x3a], false).wear);
+    assert!(!Features::from_table(Profile::Wh1000Xm6, &[0x6d, 0x0b], true).wear);
 }
 
 #[test]
@@ -392,8 +393,8 @@ fn taking_the_headset_off_restricts_every_mode_but_off() {
 
 #[test]
 fn becoming_ready_reads_the_wear_state_twice() {
-    let mut engine = SonyMdrV2::new();
-    engine.features = Features::from_table(&[0xf1, 0x3a], true);
+    let mut engine = SonyMdrV2::new(Profile::Wh1000Xm6);
+    engine.features = Features::from_table(Profile::Wh1000Xm6, &[0xf1, 0x3a], true);
     let mut out = Vec::new();
     engine.ready(&mut out);
     engine.pump(&mut out);

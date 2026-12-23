@@ -1,15 +1,33 @@
 use bluebabel_sony_mdr_v2::{MANIFEST, create_engine};
 
 #[test]
-fn manifest_registers_the_wh_1000xm6_profile() {
-    let models: Vec<&str> = MANIFEST.split("[[model]]\n").skip(1).collect();
+fn manifest_registers_the_examined_models_and_a_family_profile_for_each_id_source() {
+    const SERVICE: &str = "service_uuid = \"956c7b26-d49a-4ba8-b03f-b17d393cb6e2\"";
+    let models: Vec<&str> = MANIFEST
+        .split("[[model]]\n")
+        .skip(1)
+        .map(str::trim)
+        .collect();
+    let expected = [
+        (
+            "wh-1000xm6",
+            "source = \"usb\", vendor = 0x054c, product = 0x0f8a",
+        ),
+        (
+            "wh-ch520",
+            "source = \"usb\", vendor = 0x054c, product = 0x0ead",
+        ),
+        ("family-usb-id", "source = \"usb\", vendor = 0x054c"),
+        (
+            "family-bluetooth-id",
+            "source = \"bluetooth\", vendor = 0x054c",
+        ),
+    ];
     assert_eq!(
         models,
-        [concat!(
-            "id = \"wh-1000xm6\"\n",
-            "service_uuid = \"956c7b26-d49a-4ba8-b03f-b17d393cb6e2\"\n",
-            "pnp = { source = \"usb\", vendor = 0x054c, product = 0x0f8a }\n",
-        )]
+        expected.map(|(id, pnp)| format!("id = \"{id}\"\n{SERVICE}\npnp = {{ {pnp} }}"))
     );
-    assert!(create_engine("wh-1000xm6").is_some());
+    for (id, _) in expected {
+        assert!(create_engine(id).is_some());
+    }
 }

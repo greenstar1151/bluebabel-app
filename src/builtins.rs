@@ -255,6 +255,49 @@ mod tests {
     }
 
     #[test]
+    fn mdr_profiles_prefer_the_examined_model_over_the_family() {
+        use bluebabel_app::registry::{DiscoveredDevice, Pnp, PnpSource};
+        let registry = Registry::new(PLUGINS);
+        let mut device: DiscoveredDevice = toml::from_str(RECORDING.discovery).unwrap();
+        let pnp = device.pnp.unwrap();
+        for (fact, expected) in [
+            (pnp, Some("wh-1000xm6")),
+            (
+                Pnp {
+                    product: pnp.product ^ 1,
+                    ..pnp
+                },
+                Some("family-usb-id"),
+            ),
+            (
+                Pnp {
+                    source: PnpSource::Bluetooth,
+                    ..pnp
+                },
+                Some("family-bluetooth-id"),
+            ),
+            (
+                Pnp {
+                    vendor: pnp.vendor ^ 1,
+                    ..pnp
+                },
+                None,
+            ),
+        ] {
+            device.pnp = Some(fact);
+            let selected = match registry.select(&device) {
+                Selection::Matched(profile) => {
+                    assert_eq!(profile.plugin_id(), "sony-mdr-v2");
+                    Some(profile.model_id())
+                }
+                Selection::NoMatch => None,
+                _ => panic!("expected one profile at most"),
+            };
+            assert_eq!(selected, expected);
+        }
+    }
+
+    #[test]
     fn bundled_recording_supplies_the_desktop_readings() {
         let snapshot = RECORDING.replay(&Registry::new(PLUGINS)).unwrap();
         assert!(snapshot.identity.model_name.is_some());

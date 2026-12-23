@@ -25,6 +25,15 @@ impl Mode {
         Self::ALL.into_iter().find(|mode| mode.id() == id)
     }
 
+    fn reported(on: u8, selector: u8) -> Self {
+        // A report of the off state can still carry either selector.
+        match (on, selector) {
+            (0, _) => Self::Off,
+            (_, 0) => Self::Cancelling,
+            _ => Self::Ambient,
+        }
+    }
+
     fn option(self, writable: bool, removed: bool) -> NoiseOption {
         let (label, tag) = match self {
             Self::Off => ("Off", NoiseTag::Off),
@@ -34,7 +43,6 @@ impl Mode {
         NoiseOption {
             id: self.id().into(),
             label: label.into(),
-            // The plugin's device evidence covers every mode of its registered model.
             write: if writable {
                 WriteLevel::Verified
             } else {
@@ -47,21 +55,35 @@ impl Mode {
     }
 }
 
-/// The type 0x19 settings are written as one block, including both adaptive fields.
+/// The settings of a settled noise report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub(crate) struct NoiseSettings([u8; 8]);
+pub(crate) enum NoiseSettings {
+    /// Type 0x19. A mode change writes these back as one block, including both adaptive
+    /// fields.
+    Block([u8; 8]),
+    /// A type the engine reads and does not write.
+    ReadOnly { mode: Mode, modes: &'static [Mode] },
+}
 
 impl NoiseSettings {
     pub(crate) fn mode(self) -> Mode {
-        match (self.0[2], self.0[3]) {
-            (0, _) => Mode::Off,
-            (_, 0) => Mode::Cancelling,
-            _ => Mode::Ambient,
+        match self {
+            Self::Block(body) => Mode::reported(body[2], body[3]),
+            Self::ReadOnly { mode, .. } => mode,
         }
     }
 
-    pub(crate) fn set_payload(self, mode: Mode) -> Vec<u8> {
-        let mut body = self.0;
+    fn modes(self) -> &'static [Mode] {
+        match self {
+            Self::Block(_) => &Mode::ALL,
+            Self::ReadOnly { modes, .. } => modes,
+        }
+    }
+
+    pub(crate) fn set_payload(self, mode: Mode) -> Option<Vec<u8>> {
+        let Self::Block(mut body) = self else {
+            return None;
+        };
         body[2] = u8::from(mode != Mode::Off);
         // The off setting retains the NC/ambient selector used when the effect is enabled.
         if mode != Mode::Off {
@@ -69,7 +91,7 @@ impl NoiseSettings {
         }
         let mut payload = vec![0x68];
         payload.extend(body);
-        payload
+        Some(payload)
     }
 }
 
@@ -82,7 +104,11 @@ pub(crate) fn noise_state(
     match settings {
         Some(settings) => Noise {
             availability,
-            options: Mode::ALL.map(|mode| mode.option(writable, removed)).into(),
+            options: settings
+                .modes()
+                .iter()
+                .map(|mode| mode.option(writable, removed))
+                .collect(),
             current: Some(settings.mode().id().into()),
         },
         None => Noise {
@@ -104,14 +130,13 @@ pub(crate) enum Message<'a> {
     Support(&'a [u8]),
     Battery {
         kind: u8,
-        reading: BatteryReading,
+        readings: Vec<BatteryReading>,
     },
+    /// `settings` is `None` for a report from a transition or with an unknown layout.
     Noise {
+        kind: u8,
         reply: bool,
-        settings: NoiseSettings,
-    },
-    UnsettledNoise {
-        reply: bool,
+        settings: Option<NoiseSettings>,
     },
     /// The wear state on table 2. `None` is a state other than worn or removed.
     Wear(Option<PlacementState>),
@@ -140,44 +165,54 @@ pub(crate) fn decode(payload: &[u8]) -> Option<Message<'_>> {
         [0x07, 0x00, count, ref entries @ ..] if entries.len() == usize::from(count) * 2 => {
             Some(Message::Support(entries))
         }
-        [0x23 | 0x25, kind @ 0, level, charge] | [0x23 | 0x25, kind @ 8, level, charge, _] => {
-            let reading = BatteryReading {
-                component: Component::Headset,
-                percent: (level <= 100).then_some(level),
-                charging: match charge {
-                    0 | 3 => Some(false), // Not charging or charge complete.
-                    1 => Some(true),
-                    _ => None,
-                },
+        // The types that end in one more byte for each component state the level a firmware
+        // update needs there.
+        [0x23 | 0x25, kind @ (0x00 | 0x02), level, charge]
+        | [0x23 | 0x25, kind @ (0x08 | 0x0a), level, charge, _] => {
+            let component = match kind {
+                0x00 | 0x08 => Component::Headset,
+                _ => Component::Case,
             };
-            Some(Message::Battery { kind, reading })
+            let readings = battery_reading(component, level, charge);
+            Some(Message::Battery {
+                kind,
+                readings: readings.into_iter().collect(),
+            })
         }
-        [opcode @ (0x67 | 0x69), 0x19, ref tail @ ..] => match *tail {
-            [
-                1,
-                on @ 0..=1,
-                ambient @ 0..=1,
-                voice @ 0..=1,
-                level @ 0..=20,
-                adaptive,
-                sensitivity,
-            ] => Some(Message::Noise {
-                reply: opcode == 0x67,
-                settings: NoiseSettings([
-                    0x19,
-                    1,
-                    on,
-                    ambient,
-                    voice,
-                    level,
-                    adaptive,
-                    sensitivity,
-                ]),
-            }),
-            _ => Some(Message::UnsettledNoise {
-                reply: opcode == 0x67,
-            }),
-        },
+        [
+            0x23 | 0x25,
+            kind @ 0x01,
+            left,
+            left_charge,
+            right,
+            right_charge,
+        ]
+        | [
+            0x23 | 0x25,
+            kind @ 0x09,
+            left,
+            left_charge,
+            right,
+            right_charge,
+            _,
+            _,
+        ] => {
+            let left = battery_reading(Component::Left, left, left_charge);
+            let right = battery_reading(Component::Right, right, right_charge);
+            Some(Message::Battery {
+                kind,
+                readings: left.into_iter().chain(right).collect(),
+            })
+        }
+        [
+            opcode @ (0x67 | 0x69),
+            kind @ (0x15 | 0x17 | 0x19 | 0x22),
+            ref tail @ ..,
+        ] => Some(Message::Noise {
+            kind,
+            reply: opcode == 0x67,
+            settings: noise_settings(kind, tail),
+        }),
         [0xf3 | 0xf5, 0x00, state] => Some(Message::Wear(match state {
             0 => Some(PlacementState::Worn),
             4 => Some(PlacementState::Removed),
@@ -188,37 +223,110 @@ pub(crate) fn decode(payload: &[u8]) -> Option<Message<'_>> {
     }
 }
 
+/// An earbud that is not connected reports level 0, so that level gives no reading. No
+/// report shows what the case states when it is away, and its 0 is taken the same way.
+fn battery_reading(component: Component, level: u8, charge: u8) -> Option<BatteryReading> {
+    let charging = match charge {
+        0 | 3 => Some(false), // Not charging or charge complete.
+        1 => Some(true),
+        _ => None,
+    };
+    if level == 0 && component != Component::Headset && charging != Some(true) {
+        return None;
+    }
+    Some(BatteryReading {
+        component,
+        percent: (level <= 100).then_some(level),
+        charging,
+    })
+}
+
+/// The settings in a noise report, from the byte that states whether they have settled.
+fn noise_settings(kind: u8, report: &[u8]) -> Option<NoiseSettings> {
+    let (mode, modes) = match (kind, report) {
+        (
+            0x19,
+            &[
+                1,
+                on @ 0..=1,
+                selector @ 0..=1,
+                voice @ 0..=1,
+                level @ 0..=20,
+                adaptive,
+                sensitivity,
+            ],
+        ) => {
+            return Some(NoiseSettings::Block([
+                kind,
+                1,
+                on,
+                selector,
+                voice,
+                level,
+                adaptive,
+                sensitivity,
+            ]));
+        }
+        (0x17, &[1, on @ 0..=1, selector @ 0..=1, 0..=1, 0..=20])
+        // Between the selector and the voice setting, this type states the kind of noise
+        // cancelling, which keeps its value in every mode.
+        | (0x15, &[1, on @ 0..=1, selector @ 0..=1, 0..=5, 0..=1, 0..=20]) => {
+            (Mode::reported(on, selector), &Mode::ALL[..])
+        }
+        // This type belongs to models with ambient sound alone.
+        (0x22, &[1, on @ 0..=1, 0..=1, 0..=20]) => {
+            (Mode::reported(on, 1), &[Mode::Off, Mode::Ambient][..])
+        }
+        _ => return None,
+    };
+    Some(NoiseSettings::ReadOnly { mode, modes })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn mode_writes_preserve_neighboring_settings() {
-        let Some(Message::Noise { settings, .. }) =
-            decode(&[0x67, 0x19, 1, 1, 1, 1, 17, 0xac, 0x84])
+        let Some(Message::Noise {
+            settings: Some(settings),
+            ..
+        }) = decode(&[0x67, 0x19, 1, 1, 1, 1, 17, 0xac, 0x84])
         else {
             panic!("expected final noise report")
         };
         assert_eq!(settings.mode(), Mode::Ambient);
         assert_eq!(
             settings.set_payload(Mode::Off),
-            [0x68, 0x19, 1, 0, 1, 1, 17, 0xac, 0x84]
+            Some(vec![0x68, 0x19, 1, 0, 1, 1, 17, 0xac, 0x84])
         );
         assert_eq!(
             settings.set_payload(Mode::Cancelling),
-            [0x68, 0x19, 1, 1, 0, 1, 17, 0xac, 0x84]
+            Some(vec![0x68, 0x19, 1, 1, 0, 1, 17, 0xac, 0x84])
         );
         assert_eq!(
             decode(&[0x69, 0x19, 0, 1, 1, 0, 14, 1, 2]),
-            Some(Message::UnsettledNoise { reply: false })
+            Some(Message::Noise {
+                kind: 0x19,
+                reply: false,
+                settings: None
+            })
         );
         assert_eq!(
             decode(&[0x67, 0x19, 1, 1, 7, 0, 14, 1, 2]),
-            Some(Message::UnsettledNoise { reply: true })
+            Some(Message::Noise {
+                kind: 0x19,
+                reply: true,
+                settings: None
+            })
         );
         assert_eq!(
             decode(&[0x67, 0x19, 1, 1, 1, 0, 14]),
-            Some(Message::UnsettledNoise { reply: true })
+            Some(Message::Noise {
+                kind: 0x19,
+                reply: true,
+                settings: None
+            })
         );
     }
 
@@ -241,11 +349,11 @@ mod tests {
                 decode(&[0x25, 0, level, charge]),
                 Some(Message::Battery {
                     kind: 0,
-                    reading: BatteryReading {
+                    readings: vec![BatteryReading {
                         component: Component::Headset,
                         percent,
                         charging
-                    }
+                    }]
                 })
             );
         }
