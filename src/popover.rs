@@ -254,7 +254,7 @@ impl DeviceView {
                 section(
                     "Battery",
                     "battery-heading",
-                    self.render_battery_stale_mark(stale, cx),
+                    self.render_battery_stale_mark(snapshot, stale, cx),
                     cx,
                 )
                 .child(self.render_battery_meters(snapshot, stale, cx)),

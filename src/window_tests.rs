@@ -210,6 +210,44 @@ fn a_feature_the_device_lacks_is_not_shown_as_one_that_is_still_awaited(cx: &mut
 }
 
 #[gpui_kit::test]
+fn only_a_battery_level_can_be_the_last_known_one(cx: &mut TestAppContext) {
+    use bluebabel_device_contract::{Availability, Battery, BatteryReading, Component};
+
+    use super::DeviceSnapshot;
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        bluebabel_ui::init(cx.window_appearance(), cx);
+    });
+    let (_, view) = open_window(WindowOptions::default(), cx, |window, cx| {
+        cx.new(|cx| DeviceView::new(Some(DeviceSnapshot::default()), None, window, cx))
+    });
+    let reading = BatteryReading {
+        component: Component::Headset,
+        percent: Some(71),
+        charging: None,
+    };
+    for (availability, readings, marked) in [
+        (Availability::Available, vec![reading], true),
+        (Availability::Available, vec![], false),
+        (Availability::Unsupported, vec![], false),
+    ] {
+        let snapshot = DeviceSnapshot {
+            battery: Battery {
+                availability,
+                readings,
+            },
+            ..Default::default()
+        };
+        view.update(cx, |view, cx| {
+            let mark = |stale| view.render_battery_stale_mark(&snapshot, stale, cx);
+            assert_eq!(mark(true).is_some(), marked);
+            assert!(mark(false).is_none());
+        });
+    }
+}
+
+#[gpui_kit::test]
 fn a_device_no_plugin_supports_is_not_offered_a_retry(cx: &mut TestAppContext) {
     use bluebabel_device_contract::{CloseReason, EndReason};
 
@@ -242,14 +280,20 @@ fn a_device_no_plugin_supports_is_not_offered_a_retry(cx: &mut TestAppContext) {
     ] {
         let message = (outcome != ConnectionOutcome::Closed(CloseReason::HostStop))
             .then(|| outcome.to_string());
-        let live = Live::ended(headset.clone(), outcome);
+        let unsupported = outcome.is_unsupported();
+        let mut live = Live::new(Registry::new(&[]));
+        live.attempt(&headset, outcome);
         let (handle, view) = open_window(WindowOptions::default(), cx, |window, cx| {
             let devices = cx.new(|_| Devices::new(live, BluetoothAuthorization::Allowed));
             cx.new(|cx| DeviceView::new(None, Some(devices), window, cx))
         });
         set_paired(&view, vec![headset.clone()], cx);
-        let error = view.read_with(cx, |view, cx| view.selected(cx).unwrap().error);
-        assert_eq!(error.map(|failure| failure.message), message);
+        view.read_with(cx, |view, cx| {
+            let selected = view.selected(cx).unwrap();
+            let promises = !view.render_connect_prompt(&selected).is_empty();
+            assert_eq!(promises, !unsupported);
+            assert_eq!(selected.error.map(|failure| failure.message), message);
+        });
         cx.update_window(handle, |_, window, cx| {
             window.draw(cx).clear(cx);
             let connect = find(window, &[], &"connect-selected-device".into()).unwrap();

@@ -247,9 +247,15 @@ impl DeviceView {
     }
 
     /// Marks battery levels kept from a session that has ended.
-    fn render_battery_stale_mark(&self, stale: bool, cx: &Context<Self>) -> Option<AnyElement> {
+    /// Marks battery levels that come from an earlier connection.
+    fn render_battery_stale_mark(
+        &self,
+        device: &DeviceSnapshot,
+        stale: bool,
+        cx: &Context<Self>,
+    ) -> Option<AnyElement> {
         let palette = cx.theme().palette();
-        stale.then(|| {
+        (stale && !device.battery.readings.is_empty()).then(|| {
             status_mark(
                 "battery-stale",
                 Icon::History,
@@ -270,7 +276,7 @@ impl DeviceView {
         cx: &Context<Self>,
     ) -> Surface {
         let theme = *cx.theme();
-        let stale_mark = self.render_battery_stale_mark(stale, cx);
+        let stale_mark = self.render_battery_stale_mark(device, stale, cx);
         let body = self.render_battery_meters(device, stale, cx);
 
         Surface::new()

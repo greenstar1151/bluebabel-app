@@ -566,10 +566,11 @@ impl DeviceView {
         let paired = devices.paired()?.as_ref().ok()?;
         let device = selected_device(paired, self.selected_address.as_deref())?.clone();
         let address = device.address.as_str();
+        let phase = live.phase_for(address);
         Some(Selected {
             label: paired_label_map(paired).remove(address).unwrap_or_default(),
-            phase: live.phase_for(address),
-            snapshot: live.snapshot_for(address).cloned(),
+            phase,
+            snapshot: shown_snapshot(phase, live.snapshot_for(address)),
             stale: live.snapshot_is_stale_for(address),
             other_connected: live
                 .active_address()
@@ -1055,6 +1056,14 @@ fn phase_detail_label(phase: Phase) -> &'static str {
     }
 }
 
+/// What a device's page shows of its state. A session can be ready before the device has
+/// reported any, and then the page awaits every reading.
+fn shown_snapshot(phase: Phase, known: Option<&DeviceSnapshot>) -> Option<DeviceSnapshot> {
+    known
+        .cloned()
+        .or_else(|| (phase == Phase::Ready).then(DeviceSnapshot::default))
+}
+
 /// Every outcome is an error except a connection that was closed as it should be.
 fn is_error_outcome(outcome: &ConnectionOutcome) -> bool {
     !matches!(
@@ -1150,9 +1159,13 @@ fn mode_error_label(error: RequestError) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{PairedDevice, paired_label_map, partition_devices, preserve_selection};
-    use crate::live::Live;
+    use super::{
+        PairedDevice, paired_label_map, partition_devices, preserve_selection, shown_snapshot,
+    };
+    use crate::DeviceSnapshot;
+    use crate::live::{Live, Phase};
     use crate::registry::Registry;
+    use bluebabel_device_contract::Battery;
 
     fn paired(name: &str, address: &str, cod: Option<u32>) -> PairedDevice {
         PairedDevice {
@@ -1160,6 +1173,25 @@ mod tests {
             address: address.into(),
             class_of_device: cod,
         }
+    }
+
+    #[test]
+    fn a_ready_session_without_a_report_awaits_the_readings() {
+        for phase in [
+            Phase::Idle,
+            Phase::Discovering,
+            Phase::Opening,
+            Phase::Initializing,
+        ] {
+            assert!(shown_snapshot(phase, None).is_none());
+        }
+        let awaiting = shown_snapshot(Phase::Ready, None).unwrap();
+        assert_eq!(awaiting.battery, Battery::default());
+
+        let mut known = DeviceSnapshot::default();
+        known.identity.model_name = Some("Headset".into());
+        let shown = shown_snapshot(Phase::Ready, Some(&known)).unwrap();
+        assert_eq!(shown.identity, known.identity);
     }
 
     #[test]
