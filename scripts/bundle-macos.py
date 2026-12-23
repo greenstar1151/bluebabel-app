@@ -6,6 +6,7 @@ import sys
 import tempfile
 
 from release_build import EXECUTABLE, ROOT, TARGET, build_executable
+from third_party import write_notices
 
 
 PACKAGING = ROOT / "packaging" / "macos"
@@ -57,6 +58,7 @@ def build_bundle():
         resources.mkdir()
         shutil.copyfile(PACKAGING / "Info.plist", contents / "Info.plist")
         shutil.copyfile(PACKAGING / "BlueBabel.icns", resources / "BlueBabel.icns")
+        write_notices(resources, "macos")
         shutil.copy2(executable, binaries / EXECUTABLE)
         subprocess.run(["codesign", "--force", "--sign", "-", staged], check=True)
         subprocess.run(["codesign", "--verify", "--strict", staged], check=True)
