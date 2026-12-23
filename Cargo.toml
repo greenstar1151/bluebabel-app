@@ -87,6 +87,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 
 [dev-dependencies]
 gpui-base = { version = "=1.1.0", features = ["test-support"] }
+ttf-parser = "0.25"
 
 [build-dependencies]
 # GPUI's build script embeds its application manifest with the same crate.

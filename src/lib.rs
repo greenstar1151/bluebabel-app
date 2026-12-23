@@ -3,6 +3,7 @@ mod about;
 mod devices;
 #[cfg(target_os = "windows")]
 pub mod failure;
+mod fonts;
 mod icons;
 mod licenses;
 #[cfg(bluetooth)]
@@ -675,6 +676,7 @@ pub fn run(
     });
     application.run(move |cx| {
         gpui_kit::init(cx);
+        fonts::init(cx);
         bluebabel_ui::init(cx.window_appearance(), cx);
         about::init(cx);
         #[cfg(bluetooth)]
