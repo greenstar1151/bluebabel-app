@@ -1,7 +1,8 @@
 use super::tandem::{self, ACK, DATA, DATA2, Decoder, Frame};
 use crate::mdr::{self, Message, Mode, NoiseSettings};
 use bluebabel_device_contract::{
-    Availability, Battery, Effect, EndReason, Engine, Identity, Input, Section, WriteOutcome,
+    Availability, Battery, Component, Effect, EndReason, Engine, Identity, Input, Placement,
+    PlacementReading, PlacementState, Section, WriteOutcome,
 };
 use std::collections::VecDeque;
 
@@ -10,9 +11,16 @@ const ACK_TIMER: &str = "sony.ack";
 const ACK_DRAIN: &str = "sony.ack-drain";
 const READ_DRAIN: &str = "sony.read-drain";
 const READ_RETRY: &str = "sony.read-retry";
+const WEAR_RECHECK: &str = "sony.wear-recheck";
 const ACK_MS: u32 = 1_000;
 const REPLY_MS: u32 = 5_000;
 const MAX_ATTEMPTS: u8 = 10;
+const RETRY_MS: u32 = 250;
+/// Reads spent waiting for the noise settings to settle: five seconds of delays plus the
+/// round trips.
+const MAX_SETTLE_READS: u8 = 20;
+const WEAR_RECHECK_MS: u32 = 1_000;
+const WEAR_GET: (u8, [u8; 2]) = (DATA2, [0xf2, 0x00]);
 
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
@@ -64,15 +72,20 @@ struct Features {
     battery: Layout,
     codec: bool,
     noise: Layout,
+    wear: bool,
 }
 
 impl Features {
-    fn from_table(entries: &[u8]) -> Self {
+    fn from_table(entries: &[u8], second_table: bool) -> Self {
         let (entries, _) = entries.as_chunks::<2>();
         Self {
             battery: Layout::discover(entries, &[(0x20, 0), (0x28, 8)], &[0x21, 0x22, 0x29, 0x2a]),
             codec: entries.iter().any(|pair| pair[0] == 0x12),
             noise: Layout::discover(entries, &[(0x6d, 0x19)], &[0x67, 0x68, 0x6b]),
+            // The headset does not list the wear state itself, function f0 on table 2. It
+            // lists playback control by wearing, which needs the same sensor, and answers
+            // the query.
+            wear: second_table && entries.iter().any(|pair| pair[0] == 0xf1),
         }
     }
 }
@@ -123,9 +136,16 @@ pub struct SonyMdrV2 {
     queries: VecDeque<(u8, [u8; 2])>,
     identity: Identity,
     features: Features,
+    /// The last settled settings. They stay on display during a transition.
     settings: Option<NoiseSettings>,
+    /// The latest noise report came from a transition or could not be read.
+    unsettled: bool,
     refresh_needed: bool,
     read: Option<Read>,
+    /// `READ_RETRY` is armed for a transition that no write is verifying.
+    settling: bool,
+    settle_reads: u8,
+    placement: Option<PlacementState>,
     write: Option<Write>,
 }
 
@@ -141,8 +161,12 @@ impl SonyMdrV2 {
             identity: Identity::default(),
             features: Features::default(),
             settings: None,
+            unsettled: false,
             refresh_needed: false,
             read: None,
+            settling: false,
+            settle_reads: 0,
+            placement: None,
             write: None,
         }
     }
@@ -187,7 +211,7 @@ impl SonyMdrV2 {
         let Some(write) = self.write else { return };
         match write.stage {
             WriteStage::Queued => {
-                if let Some(settings) = self.settings {
+                if let Some(settings) = self.settings.filter(|_| !self.unsettled) {
                     self.write = Some(Write {
                         stage: WriteStage::Sent,
                         ..write
@@ -292,7 +316,16 @@ impl SonyMdrV2 {
                 {
                     write.stage = WriteStage::NeedsRead;
                     self.pump(out);
+                } else if self.settling {
+                    self.settling = false;
+                    self.settle_reads += 1;
+                    self.refresh_needed = true;
+                    self.pump(out);
                 }
+            }
+            WEAR_RECHECK => {
+                self.read_wear();
+                self.pump(out);
             }
             ACK_TIMER => {
                 let Some(flight) = self.flight.as_mut().filter(|f| !f.retired) else {
@@ -319,6 +352,10 @@ impl SonyMdrV2 {
         if self.features.codec {
             self.queries.push_back((DATA, [0x12, 0x02]));
         }
+        // Ahead of the noise settings, so that the first modes published carry the
+        // restriction of a headset that is not worn. A headset put on or taken off
+        // during the handshake has already sent its sign, so the state is read twice.
+        self.wear_may_have_changed(out);
         self.refresh_needed = self.features.noise.kind().is_some();
         out.push(Effect::Publish(Section::Battery(Battery {
             availability: self.features.battery.availability(),
@@ -329,7 +366,10 @@ impl SonyMdrV2 {
     }
 
     fn writable_base(&self) -> bool {
-        self.settings.is_some() && !self.refresh_needed && self.read != Some(Read::Observe)
+        self.settings.is_some()
+            && !self.unsettled
+            && !self.refresh_needed
+            && self.read != Some(Read::Observe)
     }
 
     fn publish_noise(&self, out: &mut Vec<Effect>) {
@@ -337,8 +377,44 @@ impl SonyMdrV2 {
             self.settings,
             self.features.noise.availability(),
             self.writable_base(),
+            self.placement == Some(PlacementState::Removed),
         );
         out.push(Effect::Publish(Section::Noise(noise)));
+    }
+
+    fn read_wear(&mut self) {
+        if !self.queries.contains(&WEAR_GET) {
+            self.queries.push_back(WEAR_GET);
+        }
+    }
+
+    /// Follows a sign that the headset was put on or taken off. The second read covers a
+    /// wear state that changes later than the sign.
+    fn wear_may_have_changed(&mut self, out: &mut Vec<Effect>) {
+        if self.features.wear {
+            self.read_wear();
+            out.push(arm(WEAR_RECHECK, WEAR_RECHECK_MS));
+        }
+    }
+
+    fn observe_wear(&mut self, state: Option<PlacementState>, out: &mut Vec<Effect>) {
+        let before = std::mem::replace(&mut self.placement, state);
+        if before == state {
+            return;
+        }
+        out.push(Effect::Publish(Section::Placement(Placement {
+            availability: Availability::Available,
+            readings: state
+                .map(|state| PlacementReading {
+                    component: Component::Headset,
+                    state,
+                })
+                .into_iter()
+                .collect(),
+        })));
+        if self.settings.is_some() && [before, state].contains(&Some(PlacementState::Removed)) {
+            self.publish_noise(out);
+        }
     }
 
     fn noise_report(
@@ -347,10 +423,43 @@ impl SonyMdrV2 {
         reply: bool,
         out: &mut Vec<Effect>,
     ) {
-        self.settings = settings;
         let read = if reply { self.read.take() } else { None };
+        self.unsettled = settings.is_none();
+        if settings.is_some() || !reply {
+            self.settle_reads = 0;
+        }
+        if settings.is_some() || self.settle_reads == MAX_SETTLE_READS {
+            self.settings = settings;
+        }
         self.publish_noise(out);
-        let Some(read) = read else { return };
+        if settings.is_some() && self.settling {
+            self.settling = false;
+            out.push(cancel(READ_RETRY));
+        }
+        if let Some(read) = read {
+            self.finish_read(read, settings, out);
+        }
+        if settings.is_none() {
+            self.read_until_settled(out);
+        }
+    }
+
+    /// A report made during a transition carries no usable settings, and the device may
+    /// not announce the end of the transition: a WH-1000XM6 that enters or leaves a mode
+    /// because it was put on or taken off sends one such report and nothing after it.
+    /// Without another read the modes would stay unavailable until the next notification.
+    fn read_until_settled(&mut self, out: &mut Vec<Effect>) {
+        // A pending read or a write past its queue ends in a report of its own.
+        let read_follows = self.read.is_some()
+            || self.refresh_needed
+            || self.write.is_some_and(|w| w.stage != WriteStage::Queued);
+        if !read_follows && !self.settling && self.settle_reads < MAX_SETTLE_READS {
+            self.settling = true;
+            out.push(arm(READ_RETRY, RETRY_MS));
+        }
+    }
+
+    fn finish_read(&mut self, read: Read, settings: Option<NoiseSettings>, out: &mut Vec<Effect>) {
         if matches!(read, Read::Verify(_)) {
             out.push(cancel(READ_DRAIN));
         }
@@ -367,7 +476,7 @@ impl SonyMdrV2 {
                     stage: WriteStage::WaitingToRetry,
                     ..write
                 });
-                out.push(arm(READ_RETRY, 250));
+                out.push(arm(READ_RETRY, RETRY_MS));
                 return;
             };
             let outcome = if settings.mode() == write.target {
@@ -408,7 +517,7 @@ impl SonyMdrV2 {
             }
             (DATA, Message::Support(entries)) => {
                 if let Phase::Support { second_table } = self.phase {
-                    self.features = Features::from_table(entries);
+                    self.features = Features::from_table(entries, second_table);
                     if second_table {
                         self.phase = Phase::SecondTable;
                         self.queries.push_back((DATA2, [0x06, 0]));
@@ -444,6 +553,15 @@ impl SonyMdrV2 {
                 if self.phase == Phase::Ready && self.features.noise.kind().is_some() =>
             {
                 self.noise_report(None, reply, out);
+                if !reply {
+                    self.wear_may_have_changed(out);
+                }
+            }
+            (DATA2, Message::Wear(state)) if self.phase == Phase::Ready && self.features.wear => {
+                self.observe_wear(state, out)
+            }
+            (DATA, Message::GestureTraining) if self.phase == Phase::Ready => {
+                self.wear_may_have_changed(out)
             }
             _ => {}
         }

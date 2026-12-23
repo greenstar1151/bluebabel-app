@@ -1,5 +1,6 @@
 use bluebabel_device_contract::{
-    Availability, BatteryReading, Component, Noise, NoiseOption, NoiseTag, WriteLevel,
+    Availability, BatteryReading, Component, Noise, NoiseOption, NoiseTag, PlacementState,
+    Restriction, WriteLevel,
 };
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -24,7 +25,7 @@ impl Mode {
         Self::ALL.into_iter().find(|mode| mode.id() == id)
     }
 
-    fn option(self, writable: bool) -> NoiseOption {
+    fn option(self, writable: bool, removed: bool) -> NoiseOption {
         let (label, tag) = match self {
             Self::Off => ("Off", NoiseTag::Off),
             Self::Cancelling => ("Noise cancelling", NoiseTag::Cancelling),
@@ -40,7 +41,8 @@ impl Mode {
                 WriteLevel::None
             },
             tag: Some(tag),
-            restriction: None,
+            // A headset that is not worn acknowledges the other modes and returns to off.
+            restriction: (removed && self != Self::Off).then_some(Restriction::NeedsWorn),
         }
     }
 }
@@ -75,11 +77,12 @@ pub(crate) fn noise_state(
     settings: Option<NoiseSettings>,
     availability: Availability,
     writable: bool,
+    removed: bool,
 ) -> Noise {
     match settings {
         Some(settings) => Noise {
             availability,
-            options: Mode::ALL.map(|mode| mode.option(writable)).into(),
+            options: Mode::ALL.map(|mode| mode.option(writable, removed)).into(),
             current: Some(settings.mode().id().into()),
         },
         None => Noise {
@@ -110,6 +113,11 @@ pub(crate) enum Message<'a> {
     UnsettledNoise {
         reply: bool,
     },
+    /// The wear state on table 2. `None` is a state other than worn or removed.
+    Wear(Option<PlacementState>),
+    /// Whether head gesture training is available, on table 1. The headset pushes it as
+    /// it is put on or taken off, and pushes no wear state of its own.
+    GestureTraining,
 }
 
 pub(crate) fn decode(payload: &[u8]) -> Option<Message<'_>> {
@@ -170,6 +178,12 @@ pub(crate) fn decode(payload: &[u8]) -> Option<Message<'_>> {
                 reply: opcode == 0x67,
             }),
         },
+        [0xf3 | 0xf5, 0x00, state] => Some(Message::Wear(match state {
+            0 => Some(PlacementState::Worn),
+            4 => Some(PlacementState::Removed),
+            _ => None,
+        })),
+        [0xf5, 0x10, _, _] => Some(Message::GestureTraining),
         _ => None,
     }
 }

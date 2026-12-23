@@ -1,10 +1,13 @@
 use bluebabel_device_contract::{
-    Availability, CloseReason, Component, Effect, Engine, Input, Noise, NoiseTag, Section,
-    WriteLevel, WriteOutcome,
+    Availability, CloseReason, Component, Effect, Engine, Input, Noise, NoiseTag, Placement,
+    PlacementReading, PlacementState, Section, WriteLevel, WriteOutcome,
 };
 use bluebabel_sony_mdr_v2::{SonyMdrV2, create_engine};
 
 const RECORDING: &str = include_str!("../fixtures/wh-1000xm6-session.txt");
+/// The recorded frames that arrived before the engine's timer for the second wear read.
+const BEFORE_RECHECK: usize = 22;
+const WEAR_RECHECK: Input<'static> = Input::TimerFired("sony.wear-recheck");
 
 fn bytes(hex: &str) -> Vec<u8> {
     assert!(hex.is_ascii() && hex.len().is_multiple_of(2));
@@ -51,7 +54,7 @@ fn noise(effects: &[Effect]) -> Option<&Noise> {
 #[test]
 fn recorded_reads_restore_the_last_reported_state() {
     let frames = recorded_frames();
-    assert_eq!(frames.len(), 21);
+    assert_eq!(frames.len(), 24);
     let (_, effects) = replay(&frames);
     assert_eq!(
         effects
@@ -86,8 +89,18 @@ fn recorded_reads_restore_the_last_reported_state() {
         panic!("expected one battery")
     };
     assert_eq!(reading.component, Component::Headset);
-    assert_eq!(reading.percent, Some(91));
+    assert_eq!(reading.percent, Some(79));
     assert_eq!(reading.charging, Some(false));
+
+    assert!(
+        effects.contains(&Effect::Publish(Section::Placement(Placement {
+            availability: Availability::Available,
+            readings: vec![PlacementReading {
+                component: Component::Headset,
+                state: PlacementState::Worn,
+            }],
+        })))
+    );
 
     let noise = noise(&effects).unwrap();
     assert_eq!(noise.availability, Availability::Available);
@@ -100,6 +113,7 @@ fn recorded_reads_restore_the_last_reported_state() {
     ] {
         let option = noise.options.iter().find(|option| option.id == id).unwrap();
         assert_eq!(option.write, WriteLevel::Verified);
+        assert_eq!(option.restriction, None);
         assert!(!option.label.is_empty());
         assert_eq!(option.tag, Some(tag));
     }
@@ -107,35 +121,43 @@ fn recorded_reads_restore_the_last_reported_state() {
 
 #[test]
 fn recorded_reads_request_the_expected_frames_and_ack_each_delivery() {
-    // Each row contains the expected sends for Opened or one recorded inbound frame.
+    // Each row contains the expected sends for Opened, one recorded inbound frame or the
+    // timer between them.
     let expected = [
         "3e0c000000000200000e3c",
         "",
-        "3e010000000000013c",
-        "3e010100000000023c 3e0c01000000020200113c",
+        "3e010000000000013c 3e0c01000000020200113c",
         "3e0c00000000020402143c",
-        "3e010000000000013c",
+        "3e010100000000023c",
         "3e0c01000000020401143c",
-        "3e010100000000023c",
+        "3e010000000000013c",
         "3e0c00000000020403153c",
-        "3e010000000000013c",
+        "3e010100000000023c",
         "3e0c01000000020600153c",
-        "3e010100000000023c",
+        "3e010000000000013c",
         "",
-        "3e010000000000013c 3e0e00000000020600163c",
+        "3e010100000000023c 3e0e00000000020600163c",
         "",
-        "3e010100000000023c 3e0c01000000022200313c",
+        "3e010000000000013c 3e0c01000000022200313c",
         "3e0c00000000021202223c",
+        "3e010100000000023c",
+        "3e0e0100000002f200033c",
         "3e010000000000013c",
-        "3e0c010000000266198e3c",
+        "3e0c000000000266198d3c",
         "3e010100000000023c",
         "",
         "3e010000000000013c",
+        "3e0e0100000002f200033c", // The wear recheck.
+        "",
+        "3e010100000000023c",
     ];
     let frames = recorded_frames();
-    let inputs =
-        std::iter::once(Input::Opened).chain(frames.iter().map(|bytes| Input::Received(bytes)));
-    assert_eq!(frames.len() + 1, expected.len());
+    let (before, after) = frames.split_at(BEFORE_RECHECK);
+    let inputs = std::iter::once(Input::Opened)
+        .chain(before.iter().map(|frame| Input::Received(frame)))
+        .chain([WEAR_RECHECK])
+        .chain(after.iter().map(|frame| Input::Received(frame)));
+    assert_eq!(frames.len() + 2, expected.len());
     let mut engine = create_engine("wh-1000xm6").unwrap();
     for (index, (input, row)) in inputs.zip(expected).enumerate() {
         let expected: Vec<_> = row.split_whitespace().map(bytes).collect();
@@ -157,6 +179,19 @@ fn rfcomm_read_boundaries_do_not_change_the_replay() {
 const ACK_ONE: &str = "3e010100000000023c";
 const ACK_ZERO: &str = "3e010000000000013c";
 const READBACK: &str = "3e0c010000000266198e3c";
+
+/// Replays the recording with the wear recheck in its recorded place, which leaves the
+/// engine with a worn headset, its settings read and an idle link.
+fn connected() -> SonyMdrV2 {
+    let frames = recorded_frames();
+    let (before, after) = frames.split_at(BEFORE_RECHECK);
+    let (mut engine, _) = replay(before);
+    engine.step(WEAR_RECHECK);
+    for frame in after {
+        engine.step(Input::Received(frame));
+    }
+    engine
+}
 
 fn set_mode(engine: &mut SonyMdrV2, request: u64, option: &str) -> Vec<Effect> {
     engine.step(Input::SetMode {
@@ -207,7 +242,7 @@ fn assert_conflicting_mode_reports(
     ack_and_notification: &str,
 ) {
     // The exchange starts at the last settings report before the write.
-    let (mut engine, _) = replay(&recorded_frames());
+    let mut engine = connected();
     let before = receive(&mut engine, off_report);
     assert_eq!(noise(&before).unwrap().current.as_deref(), Some("off"));
 
@@ -247,7 +282,7 @@ fn assert_conflicting_mode_reports(
 // The remaining tests supply synthetic events after the recorded read-only session.
 #[test]
 fn mode_write_preserves_neighboring_settings_and_finishes_on_readback() {
-    let (mut engine, _) = replay(&recorded_frames());
+    let mut engine = connected();
     // Device is off with voice focus on, ambient level 10 and adaptive bytes 01 02.
     receive(&mut engine, "3e0c00000000096919010001010a0102a73c");
     let write = set_mode(&mut engine, 7, "cancelling");
@@ -285,7 +320,7 @@ fn mode_write_preserves_neighboring_settings_and_finishes_on_readback() {
 
 #[test]
 fn readback_reports_a_different_mode_without_overwriting_it() {
-    let (mut engine, _) = replay(&recorded_frames());
+    let mut engine = connected();
     set_mode(&mut engine, 5, "ambient");
     receive(&mut engine, ACK_ONE);
     receive(&mut engine, ACK_ZERO);
@@ -300,7 +335,7 @@ fn readback_reports_a_different_mode_without_overwriting_it() {
 
 #[test]
 fn an_expired_readback_cannot_confirm_the_next_request_for_the_same_mode() {
-    let (mut engine, _) = replay(&recorded_frames());
+    let mut engine = connected();
     set_mode(&mut engine, 31, "ambient");
     assert_eq!(sent(&receive(&mut engine, ACK_ONE)), [bytes(READBACK)]);
     receive(&mut engine, ACK_ZERO);
@@ -325,7 +360,7 @@ fn an_expired_readback_cannot_confirm_the_next_request_for_the_same_mode() {
 
 #[test]
 fn expiring_a_set_stops_its_retransmissions() {
-    let (mut engine, _) = replay(&recorded_frames());
+    let mut engine = connected();
     let write = set_mode(&mut engine, 8, "ambient");
     let retry = write
         .iter()
@@ -349,7 +384,7 @@ fn expiring_a_set_stops_its_retransmissions() {
 
 #[test]
 fn closing_a_session_discards_the_noise_write_base() {
-    let (mut engine, _) = replay(&recorded_frames());
+    let mut engine = connected();
     set_mode(&mut engine, 8, "ambient");
     assert!(
         engine
@@ -357,7 +392,8 @@ fn closing_a_session_discards_the_noise_write_base() {
             .is_empty()
     );
     let mut frames = recorded_frames();
-    frames.pop(); // The new generation has not yet received a noise settings report.
+    // The new generation has not yet received its noise settings report.
+    frames.truncate(BEFORE_RECHECK - 1);
     let (mut next, effects) = replay(&frames);
     assert!(effects.contains(&Effect::Ready));
     let premature = set_mode(&mut next, 1, "ambient");
