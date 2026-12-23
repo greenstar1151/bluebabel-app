@@ -8,7 +8,7 @@
 //! delivers that.
 
 use std::cell::Cell;
-use std::mem::{size_of, zeroed};
+use std::mem::{size_of, size_of_val, zeroed};
 use std::ptr;
 use std::rc::Rc;
 use std::time::{Duration, Instant};
@@ -18,6 +18,9 @@ use raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use resvg::{tiny_skia, usvg};
 use windows_sys::Win32::Foundation::{
     CloseHandle, ERROR_ALREADY_EXISTS, GetLastError, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM,
+};
+use windows_sys::Win32::Graphics::Dwm::{
+    DWMWA_BORDER_COLOR, DWMWA_COLOR_DEFAULT, DwmSetWindowAttribute,
 };
 use windows_sys::Win32::Graphics::Gdi::{
     GetMonitorInfoW, MONITOR_DEFAULTTONEAREST, MONITORINFO, MonitorFromRect,
@@ -560,6 +563,25 @@ fn win32_handle(window: &Window) -> Option<HWND> {
     match HasWindowHandle::window_handle(window).ok()?.as_raw() {
         RawWindowHandle::Win32(handle) => Some(handle.hwnd.get() as HWND),
         _ => None,
+    }
+}
+
+/// Brings back the border that Windows 11 draws around a window. GPUI turns it off for a
+/// popup, and it is all that sets the edge of the popover apart from what lies behind.
+pub(crate) fn restore_border(window: &Window) {
+    let Some(window) = win32_handle(window) else {
+        return;
+    };
+    let color = DWMWA_COLOR_DEFAULT;
+    // SAFETY: the window is open, and the value is live and of the size passed with it.
+    // Windows 10 does not know the attribute and changes nothing.
+    unsafe {
+        DwmSetWindowAttribute(
+            window,
+            DWMWA_BORDER_COLOR as u32,
+            (&raw const color).cast(),
+            size_of_val(&color) as u32,
+        );
     }
 }
 

@@ -70,8 +70,8 @@ impl<'a, V: Render + 'static> Stage<'a, V> {
     /// Opens a window on the view `build` returns, with the light theme.
     ///
     /// `build` receives a focus handle that the view must track on its root
-    /// element. The stage focuses it, because Tab is dispatched along the
-    /// focus path and needs a focused element to start from.
+    /// element. The stage focuses it, so that every test starts from the same
+    /// place and can tell when a control has taken focus.
     ///
     /// The pointer starts over the window's origin, so a control placed
     /// there opens hovered. The stage returns once that has settled and the
@@ -223,6 +223,26 @@ impl<'a, V: Render + 'static> Stage<'a, V> {
             .collect();
         assert_eq!(found.len(), 1, "expected one control with role {role:?}");
         found.remove(0)
+    }
+
+    /// The nodes with this role in the tree the window hands to the platform's
+    /// accessibility adapter, each as the JSON object of its properties. It
+    /// has what [`semantics`](Self::semantics) leaves out, such as the place
+    /// of an item in its set.
+    pub(crate) fn accessibility_nodes(&mut self, role: gpui::Role) -> Vec<serde_json::Value> {
+        self.cx.simulate_accessibility_activation();
+        self.draw();
+        let json = self
+            .cx
+            .update(|window, _| window.debug_a11y_tree_json())
+            .expect("an active accessibility tree");
+        let tree: serde_json::Value = serde_json::from_str(&json).unwrap();
+        let nodes = tree["nodes"].as_object().expect("the nodes of the tree");
+        nodes
+            .values()
+            .map(|node| node["aria"].clone())
+            .filter(|aria| aria["role"] == format!("{role:?}"))
+            .collect()
     }
 
     /// Presses and releases a key, named as in a keymap, and draws.

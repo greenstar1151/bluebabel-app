@@ -6,6 +6,7 @@
 //! in the Dock when it opens the window. On Windows the taskbar shows the app's button
 //! while the window is open, as it does for any window.
 
+use std::io::{self, Write as _};
 use std::time::{Duration, Instant};
 
 use bluebabel_rfcomm::BluetoothAuthorization;
@@ -50,12 +51,30 @@ pub(crate) struct Placement {
     pub grows_up: bool,
 }
 
+/// A window that the shell opens. GPUI opens it only after the call that asks for it
+/// has returned.
+#[derive(Clone, Copy)]
+enum ShellWindow {
+    Closed,
+    Opening,
+    Open(AnyWindowHandle),
+}
+
+impl ShellWindow {
+    /// Whether the window was open and is no longer one of the app's `open` windows.
+    fn has_closed(self, open: &[AnyWindowHandle]) -> bool {
+        matches!(self, Self::Open(window) if !open.contains(&window))
+    }
+}
+
 struct Shell {
     item: Item,
     devices: Entity<Devices>,
-    popover: Option<AnyWindowHandle>,
+    popover: ShellWindow,
     popover_grows_up: bool,
-    window: Option<AnyWindowHandle>,
+    /// Whether the window took the popover's place since the popover was asked for.
+    popover_dismissed: bool,
+    window: ShellWindow,
     popover_closed_at: Option<Instant>,
 }
 
@@ -84,9 +103,10 @@ fn install(devices: Entity<Devices>, cx: &mut App) {
     cx.set_global(Shell {
         item: Item::new("BlueBabel", events),
         devices,
-        popover: None,
+        popover: ShellWindow::Closed,
         popover_grows_up: false,
-        window: None,
+        popover_dismissed: false,
+        window: ShellWindow::Closed,
         popover_closed_at: None,
     });
     cx.spawn(async move |cx| {
@@ -134,15 +154,12 @@ fn forget_closed_windows(cx: &mut App) {
     }
     let open = cx.windows();
     let shell = cx.global_mut::<Shell>();
-    if shell
-        .popover
-        .is_some_and(|popover| !open.contains(&popover))
-    {
-        shell.popover = None;
+    if shell.popover.has_closed(&open) {
+        shell.popover = ShellWindow::Closed;
         shell.popover_closed_at = Some(Instant::now());
     }
-    if shell.window.is_some_and(|window| !open.contains(&window)) {
-        shell.window = None;
+    if shell.window.has_closed(&open) {
+        shell.window = ShellWindow::Closed;
         #[cfg(target_os = "macos")]
         cx.set_activation_policy(ActivationPolicy::Accessory);
     }
@@ -150,9 +167,13 @@ fn forget_closed_windows(cx: &mut App) {
 
 fn toggle_popover(clicked_at: Instant, cx: &mut App) {
     let shell = cx.global::<Shell>();
-    if let Some(popover) = shell.popover {
-        let _ = popover.update(cx, |_, window, _| window.remove_window());
-        return;
+    match shell.popover {
+        ShellWindow::Closed => {}
+        ShellWindow::Opening => return,
+        ShellWindow::Open(popover) => {
+            let _ = popover.update(cx, |_, window, _| window.remove_window());
+            return;
+        }
     }
     let closed_by_this_click = shell
         .popover_closed_at
@@ -184,18 +205,45 @@ fn open_popover(cx: &mut App) {
         window_background: WindowBackgroundAppearance::Transparent,
         ..Default::default()
     };
-    let opened = gpui_kit::open_window(options, cx, |window, cx| {
+    let opening = gpui_kit::open_window(options, cx, move |window, cx| {
         #[cfg(target_os = "macos")]
         make_borderless(window);
+        #[cfg(target_os = "windows")]
+        crate::tray::restore_border(window);
         cx.new(|cx| DeviceView::popover(devices, max_height, window, cx))
     });
-    if let Ok((popover, _)) = opened {
-        cx.global_mut::<Shell>().popover = Some(popover);
-        // A popover closes when it loses the keyboard focus, so it has to take it. The
-        // click on the icon lets the app bring a window to the front.
-        #[cfg(target_os = "windows")]
-        let _ = popover.update(cx, |_, window, _| window.activate_window());
-    }
+    let shell = cx.global_mut::<Shell>();
+    shell.popover = ShellWindow::Opening;
+    shell.popover_dismissed = false;
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| {
+            // The app can be asked to quit before the popover is open.
+            if !cx.has_global::<Shell>() {
+                return;
+            }
+            let Ok((popover, _)) = opened else {
+                cx.global_mut::<Shell>().popover = ShellWindow::Closed;
+                return;
+            };
+            let shell = cx.global_mut::<Shell>();
+            shell.popover = ShellWindow::Open(popover);
+            let dismissed = shell.popover_dismissed;
+            let _ = popover.update(cx, |_, window, _| {
+                if dismissed {
+                    window.remove_window();
+                } else if cfg!(target_os = "windows") {
+                    // A popover closes when it loses the keyboard focus, so it has to
+                    // take it. The click on the icon lets the app bring a window to the
+                    // front.
+                    window.activate_window();
+                }
+            });
+            // It may have lost the focus and closed before it was recorded as open.
+            forget_closed_windows(cx);
+        });
+    })
+    .detach();
 }
 
 /// Gives the popover's window the height of its content, when it has another.
@@ -240,24 +288,55 @@ pub(crate) fn show_window(cx: &mut App) {
     if !cx.has_global::<Shell>() {
         return;
     }
-    let shell = cx.global::<Shell>();
-    if let Some(popover) = shell.popover {
+    let shell = cx.global_mut::<Shell>();
+    // A popover that is still opening closes once it is open.
+    shell.popover_dismissed = true;
+    if let ShellWindow::Open(popover) = shell.popover {
         let _ = popover.update(cx, |_, window, _| window.remove_window());
     }
-    let shown = cx.global::<Shell>().window.is_some_and(|window| {
-        window
-            .update(cx, |_, window, _| window.activate_window())
-            .is_ok()
-    });
-    if !shown {
-        // The Dock shows the app while its window is open.
-        #[cfg(target_os = "macos")]
-        cx.set_activation_policy(ActivationPolicy::Regular);
-        let devices = cx.global::<Shell>().devices.clone();
-        let window = crate::open_device_window(None, Some(devices), cx);
-        cx.global_mut::<Shell>().window = Some(window);
+    match cx.global::<Shell>().window {
+        ShellWindow::Closed => open_window(cx),
+        // The window comes to the front once it is open.
+        ShellWindow::Opening => {}
+        ShellWindow::Open(window) => {
+            let _ = window.update(cx, |_, window, _| window.activate_window());
+            cx.activate(true);
+        }
     }
-    cx.activate(true);
+}
+
+fn open_window(cx: &mut App) {
+    // The Dock shows the app while its window is open.
+    #[cfg(target_os = "macos")]
+    cx.set_activation_policy(ActivationPolicy::Regular);
+    let devices = cx.global::<Shell>().devices.clone();
+    let opening = crate::open_device_window(None, Some(devices), cx);
+    cx.global_mut::<Shell>().window = ShellWindow::Opening;
+    cx.spawn(async move |cx| {
+        let opened = opening.await;
+        cx.update(|cx| {
+            // The app can be asked to quit before the window is open.
+            if !cx.has_global::<Shell>() {
+                return;
+            }
+            match opened {
+                Ok(window) => {
+                    cx.global_mut::<Shell>().window = ShellWindow::Open(window);
+                    cx.activate(true);
+                    // It may have closed before it was recorded as open.
+                    forget_closed_windows(cx);
+                }
+                Err(error) => {
+                    // The item stays, and the window can be asked for again.
+                    let _ = writeln!(io::stderr(), "cannot open the window: {error:#}");
+                    cx.global_mut::<Shell>().window = ShellWindow::Closed;
+                    #[cfg(target_os = "macos")]
+                    cx.set_activation_policy(ActivationPolicy::Accessory);
+                }
+            }
+        });
+    })
+    .detach();
 }
 
 #[cfg(test)]

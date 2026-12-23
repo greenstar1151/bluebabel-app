@@ -328,12 +328,14 @@ mod tests {
         quad.background.as_solid()
     }
 
-    /// Returns the painted thumb quad (a visible, rounded quad matching the
-    /// scrollbar's `on_surface` ink) in logical pixels along with its colour.
+    /// Returns the painted thumb quads (visible, rounded quads matching the
+    /// scrollbar's `on_surface` ink) in logical pixels along with their
+    /// colours. GPUI paints one rounded quad as several strips that share its
+    /// bounds and show separate parts of it; they count once.
     fn thumb_quads<V: Render + 'static>(
         stage: &mut Stage<'_, V>,
     ) -> Vec<(Bounds<Pixels>, Hsla, Pixels)> {
-        stage.cx.update(|window, cx| {
+        let strips: Vec<_> = stage.cx.update(|window, cx| {
             let scale = window.scale_factor();
             let ink = Theme::get(cx).palette().on_surface;
             window
@@ -345,17 +347,29 @@ mod tests {
                         && (color.s - ink.s).abs() < 1e-3
                         && (color.l - ink.l).abs() < 1e-3;
                     if same_rgb && color.a > 0.01 && quad.corner_radii.top_left.as_f32() > 0.0 {
+                        let radius = px(quad.corner_radii.top_left.as_f32() / scale);
                         Some((
-                            quad_bounds(&quad, scale),
-                            color,
-                            px(quad.corner_radii.top_left.as_f32() / scale),
+                            (quad_bounds(&quad, scale), color, radius),
+                            quad.bounds.intersect(&quad.content_mask.bounds),
                         ))
                     } else {
                         None
                     }
                 })
                 .collect()
-        })
+        });
+        let mut thumbs: Vec<(_, Vec<Bounds<_>>)> = Vec::new();
+        for (thumb, shown) in strips {
+            match thumbs.last_mut() {
+                Some((last, parts))
+                    if *last == thumb && !parts.iter().any(|part| part.intersects(&shown)) =>
+                {
+                    parts.push(shown);
+                }
+                _ => thumbs.push((thumb, vec![shown])),
+            }
+        }
+        thumbs.into_iter().map(|(thumb, _)| thumb).collect()
     }
 
     fn scroll_wheel<V: Render + 'static>(
@@ -492,15 +506,17 @@ mod tests {
         assert!((radius - px(tokens.thumb_width / 2.0)).abs() < px(0.5));
         assert!((color.a - tokens.thumb_opacity).abs() < 0.02);
 
-        // No track fill is painted at rest (only the thumb quad has visible alpha).
-        let visible_quads = stage.cx.update(|window, _| {
+        // No track fill is painted at rest (nothing visible lies outside the thumb).
+        let outside = stage.cx.update(|window, _| {
+            let scale = window.scale_factor();
             window
                 .painted_quads()
                 .into_iter()
                 .filter(|quad| quad_color(quad).is_some_and(|c| c.a > 0.01))
-                .count()
+                .map(|quad| quad_bounds(&quad, scale))
+                .find(|bounds| bounds.intersect(&thumb) != *bounds)
         });
-        assert_eq!(visible_quads, 1);
+        assert_eq!(outside, None);
 
         // Scroll further down and verify the thumb moves down monotonically to the end.
         let top_at_100 = thumb.top();

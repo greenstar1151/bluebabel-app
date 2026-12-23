@@ -15,7 +15,7 @@ use std::{rc::Rc, sync::Arc};
 
 use gpui::{
     App, AvailableSpace, Bounds, Element, ElementId, Font, FontFeatures, FontStyle, FontWeight,
-    GlobalElementId, Hsla, InspectorElementId, IntoElement, LayoutId, LineLayout, Pixels,
+    GlobalElementId, Hsla, InspectorElementId, LayoutId, LineLayout, Pixels, ShapedGlyphs,
     ShapedLine, ShapedRun, SharedString, Style, TextAlign, TextRun, Window, accesskit, point, px,
     size,
 };
@@ -215,14 +215,6 @@ impl Text {
     /// id must be unique among the element's siblings.
     pub fn id(mut self, id: impl Into<ElementId>) -> Self {
         self.id = Some(id.into());
-        self
-    }
-}
-
-impl IntoElement for Text {
-    type Element = Self;
-
-    fn into_element(self) -> Self::Element {
         self
     }
 }
@@ -483,7 +475,7 @@ fn tracked(line: &ShapedLine, clusters: &Clusters, span: &Span, tracking: f32) -
         .runs
         .iter()
         .filter_map(|run| {
-            let glyphs: Vec<_> = run
+            let glyphs: ShapedGlyphs = run
                 .glyphs
                 .iter()
                 .filter_map(|glyph| {

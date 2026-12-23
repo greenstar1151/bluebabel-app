@@ -20,7 +20,9 @@ bluebabel-device-contract = { path = "crates/device-contract" }
 bluebabel-galaxy-buds = { path = "plugins/galaxy-buds" }
 bluebabel-sony-mdr-v2 = { path = "plugins/sony-mdr-v2" }
 bluebabel-ui = { path = "vendor/bluebabel-ui/crates/ui" }
-gpui-kit = { version = "=0.9.1", default-features = false }
+# Without default features gpui-kit is GPUI, the platform backend and gpui-base. Its
+# `gpui-pre` feature selects the `gpui` crate as the engine, as opposed to `gpui-fast`.
+gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "x11"] }
 hex = "0.4"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
@@ -34,14 +36,15 @@ uuid = { version = "1", features = ["serde"] }
 async-channel = "2"
 bluebabel-rfcomm = { path = "crates/rfcomm" }
 futures-lite = "2"
-gpui-base = "=0.9.1"
+gpui-base = "=1.1.0"
 raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # The version GPUI resolves. It draws the notification area icon from the app's SVG.
-resvg = { version = "0.46", default-features = false }
+resvg = { version = "0.49", default-features = false }
 windows-sys = { version = "0.61", features = [
     "Win32_Foundation",
+    "Win32_Graphics_Dwm",
     "Win32_Graphics_Gdi",
     "Win32_Security",
     "Win32_System_LibraryLoader",
@@ -79,4 +82,4 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
 ] }
 
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dev-dependencies]
-gpui-base = { version = "=0.9.1", features = ["test-support"] }
+gpui-base = { version = "=1.1.0", features = ["test-support"] }

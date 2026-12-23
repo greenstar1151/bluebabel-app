@@ -691,29 +691,34 @@ pub fn run(
             shell::start(devices, cx);
             return;
         }
-        open_device_window(
-            recording,
-            #[cfg(bluetooth)]
-            devices,
-            cx,
-        );
         cx.on_window_closed(|cx, _| {
             if cx.windows().is_empty() {
                 cx.quit();
             }
         })
         .detach();
-        cx.activate(true);
+        let opening = open_device_window(
+            recording,
+            #[cfg(bluetooth)]
+            devices,
+            cx,
+        );
+        cx.spawn(async move |cx| {
+            opening.await.expect("failed to open the BlueBabel window");
+            cx.update(|cx| cx.activate(true));
+        })
+        .detach();
     });
     Ok(())
 }
 
 /// Opens the window that shows the app's devices, or a recorded session without them.
+/// The task ends when the window is open.
 fn open_device_window(
     recording: Option<DeviceSnapshot>,
     #[cfg(bluetooth)] devices: Option<Entity<devices::Devices>>,
     cx: &mut App,
-) -> AnyWindowHandle {
+) -> Task<Result<AnyWindowHandle>> {
     #[cfg(target_os = "macos")]
     let titlebar = TitlebarOptions {
         title: Some("BlueBabel".into()),
@@ -744,7 +749,7 @@ fn open_device_window(
         titlebar: Some(titlebar),
         ..Default::default()
     };
-    let (window, _) = gpui_kit::open_window(options, cx, |window, cx| {
+    let opening = gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| {
             DeviceView::new(
                 recording,
@@ -754,9 +759,11 @@ fn open_device_window(
                 cx,
             )
         })
+    });
+    cx.spawn(async move |_| {
+        let (window, _) = opening.await?;
+        Ok(window)
     })
-    .expect("failed to open the BlueBabel window");
-    window
 }
 
 /// The keys that close the window and refresh its devices. Shortcuts take Command on

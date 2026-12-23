@@ -612,14 +612,15 @@ mod tests {
 #[cfg(all(bluetooth, test))]
 mod render_tests {
     use gpui_kit::{
-        AppContext as _, Bounds, Context, Decorations, InteractiveElement as _, IntoElement,
-        Modifiers, MouseButton, Render, Styled as _, TestAppContext, Tiling, VisualTestContext,
-        Window, WindowBounds, WindowOptions, div, point, px, size,
+        AnyWindowHandle, AppContext as _, Bounds, Context, Decorations, InteractiveElement as _,
+        IntoElement, Modifiers, MouseButton, Render, Styled as _, TestAppContext, Tiling,
+        VisualTestContext, Window, WindowBounds, WindowOptions, div, point, px, size,
     };
 
     use super::{
         BORDER_WIDTH, BUTTON_MARGIN, BUTTON_SIZE, SHADOW_SIZE, TITLE_BAR_HEIGHT, render_frame,
     };
+    use crate::window_tests::open_window;
 
     /// A window the desktop left bare, whatever the test platform reports.
     struct Bare;
@@ -634,14 +635,20 @@ mod render_tests {
         }
     }
 
-    #[gpui_kit::test]
-    fn the_close_button_of_a_bare_window_closes_it(cx: &mut TestAppContext) {
-        let (handle, _) = cx.update(|cx| {
+    /// Opens a window on [`Bare`].
+    fn open_bare(options: WindowOptions, cx: &mut TestAppContext) -> AnyWindowHandle {
+        cx.update(|cx| {
             gpui_kit::init(cx);
             bluebabel_ui::init(cx.window_appearance(), cx);
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Bare)).unwrap()
         });
+        let (handle, _) = open_window(options, cx, |_, cx| cx.new(|_| Bare));
         cx.run_until_parked();
+        handle
+    }
+
+    #[gpui_kit::test]
+    fn the_close_button_of_a_bare_window_closes_it(cx: &mut TestAppContext) {
+        let handle = open_bare(WindowOptions::default(), cx);
         let viewport = cx
             .update_window(handle, |_, window, cx| {
                 window.draw(cx).clear(cx);
@@ -665,12 +672,7 @@ mod render_tests {
     fn a_press_released_outside_the_title_bar_does_not_move_the_window_later(
         cx: &mut TestAppContext,
     ) {
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::init(cx);
-            bluebabel_ui::init(cx.window_appearance(), cx);
-            gpui_kit::open_window(WindowOptions::default(), cx, |_, cx| cx.new(|_| Bare)).unwrap()
-        });
-        cx.run_until_parked();
+        let handle = open_bare(WindowOptions::default(), cx);
         cx.update_window(handle, |_, window, cx| window.draw(cx).clear(cx))
             .unwrap();
 
@@ -689,19 +691,14 @@ mod render_tests {
     #[gpui_kit::test]
     fn a_bare_window_grows_once_by_its_shadow_margin(cx: &mut TestAppContext) {
         let opened = size(px(500.), px(400.));
-        let (handle, _) = cx.update(|cx| {
-            gpui_kit::init(cx);
-            bluebabel_ui::init(cx.window_appearance(), cx);
-            let options = WindowOptions {
-                window_bounds: Some(WindowBounds::Windowed(Bounds::new(
-                    point(px(0.), px(0.)),
-                    opened,
-                ))),
-                ..Default::default()
-            };
-            gpui_kit::open_window(options, cx, |_, cx| cx.new(|_| Bare)).unwrap()
-        });
-        cx.run_until_parked();
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(Bounds::new(
+                point(px(0.), px(0.)),
+                opened,
+            ))),
+            ..Default::default()
+        };
+        let handle = open_bare(options, cx);
         let draw = |cx: &mut TestAppContext| {
             cx.update_window(handle, |_, window, cx| {
                 window.draw(cx).clear(cx);
