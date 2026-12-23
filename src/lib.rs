@@ -1,8 +1,10 @@
+mod about;
 #[cfg(bluetooth)]
 mod devices;
 #[cfg(target_os = "windows")]
 pub mod failure;
 mod icons;
+mod licenses;
 #[cfg(bluetooth)]
 mod live;
 #[cfg(bluetooth)]
@@ -15,6 +17,7 @@ pub mod registry;
 pub mod session;
 #[cfg(status_item)]
 mod shell;
+mod single_window;
 mod snapshot;
 pub mod trace;
 #[cfg(target_os = "windows")]
@@ -48,7 +51,7 @@ pub use snapshot::{DeviceSnapshot, Recording};
 #[cfg(bluetooth)]
 gpui_kit::actions!(
     bluebabel,
-    [Quit, CloseWindow, RefreshDevices, CancelConnect]
+    [About, Quit, CloseWindow, RefreshDevices, CancelConnect]
 );
 
 struct DeviceView {
@@ -447,7 +450,8 @@ impl DeviceView {
                     .child(header)
                     .children(battery_card)
                     .children(noise_card)
-                    .children(firmware),
+                    .children(firmware)
+                    .child(div().flex().child(about::open_button(cx))),
             )
             .into_any_element()
     }
@@ -672,6 +676,7 @@ pub fn run(
     application.run(move |cx| {
         gpui_kit::init(cx);
         bluebabel_ui::init(cx.window_appearance(), cx);
+        about::init(cx);
         #[cfg(bluetooth)]
         register_window_commands(cx);
         #[cfg(bluetooth)]
@@ -724,17 +729,6 @@ fn open_device_window(
     #[cfg(bluetooth)] devices: Option<Entity<devices::Devices>>,
     cx: &mut App,
 ) -> Task<Result<AnyWindowHandle>> {
-    #[cfg(target_os = "macos")]
-    let titlebar = TitlebarOptions {
-        title: Some("BlueBabel".into()),
-        appears_transparent: true,
-        traffic_light_position: Some(point(px(16.), px(14.))),
-    };
-    #[cfg(not(target_os = "macos"))]
-    let titlebar = TitlebarOptions {
-        title: Some("BlueBabel".into()),
-        ..Default::default()
-    };
     #[cfg(bluetooth)]
     let live = devices.is_some();
     #[cfg(not(bluetooth))]
@@ -744,20 +738,7 @@ fn open_device_window(
     } else {
         (size(px(480.), px(420.)), size(px(380.), px(320.)))
     };
-    let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
-            None,
-            default_size,
-            cx,
-        ))),
-        window_min_size: Some(min_size),
-        titlebar: Some(titlebar),
-        // A Linux desktop finds the window's desktop entry, and the icon in it, by this ID.
-        app_id: Some(APP_ID.into()),
-        #[cfg(target_os = "linux")]
-        icon: icons::window_icon(),
-        ..Default::default()
-    };
+    let options = window_options("BlueBabel", default_size, min_size, cx);
     let opening = gpui_kit::open_window(options, cx, |window, cx| {
         cx.new(|cx| {
             DeviceView::new(
@@ -773,6 +754,52 @@ fn open_device_window(
         let (window, _) = opening.await?;
         Ok(window)
     })
+}
+
+/// The options of a window that stands on its own, centered on the screen.
+fn window_options(
+    title: &'static str,
+    default_size: Size<Pixels>,
+    min_size: Size<Pixels>,
+    cx: &mut App,
+) -> WindowOptions {
+    #[cfg(target_os = "macos")]
+    let titlebar = TitlebarOptions {
+        title: Some(title.into()),
+        appears_transparent: true,
+        traffic_light_position: Some(point(px(16.), px(14.))),
+    };
+    #[cfg(not(target_os = "macos"))]
+    let titlebar = TitlebarOptions {
+        title: Some(title.into()),
+        ..Default::default()
+    };
+    WindowOptions {
+        window_bounds: Some(WindowBounds::Windowed(Bounds::centered(
+            None,
+            default_size,
+            cx,
+        ))),
+        window_min_size: Some(min_size),
+        titlebar: Some(titlebar),
+        // A Linux desktop finds the window's desktop entry, and the icon in it, by this ID.
+        app_id: Some(APP_ID.into()),
+        #[cfg(target_os = "linux")]
+        icon: icons::window_icon(),
+        ..Default::default()
+    }
+}
+
+/// The focus handle a control keeps between frames under its id.
+fn keyed_focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
+    window
+        .use_keyed_state(
+            ElementId::NamedChild(std::sync::Arc::new(id.clone()), "focus".into()),
+            cx,
+            |_, cx| cx.focus_handle(),
+        )
+        .read(cx)
+        .clone()
 }
 
 /// The keys that close the window and refresh its devices. Shortcuts take Command on
@@ -792,6 +819,7 @@ const REFRESH_DEVICES_KEY: &str = if cfg!(target_os = "macos") {
 
 #[cfg(bluetooth)]
 fn register_window_commands(cx: &mut App) {
+    cx.on_action(|_: &About, cx| about::show(cx));
     cx.on_action(|_: &Quit, cx| cx.quit());
     cx.bind_keys([
         KeyBinding::new(CLOSE_WINDOW_KEY, CloseWindow, None),
@@ -804,7 +832,11 @@ fn register_window_commands(cx: &mut App) {
     {
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
         cx.set_menus([
-            Menu::new("BlueBabel").items([MenuItem::action("Quit BlueBabel", Quit)]),
+            Menu::new("BlueBabel").items([
+                MenuItem::action("About BlueBabel", About),
+                MenuItem::separator(),
+                MenuItem::action("Quit BlueBabel", Quit),
+            ]),
             Menu::new("File").items([
                 MenuItem::action("Refresh Devices", RefreshDevices),
                 MenuItem::action("Close Window", CloseWindow),

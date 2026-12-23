@@ -1,0 +1,3 @@
+This software or document includes material copied from or derived from CSS Color Module
+Level 4, https://www.w3.org/TR/2019/WD-css-color-4-20191105/.
+Copyright © 2019 W3C® (MIT, ERCIM, Keio, Beihang).

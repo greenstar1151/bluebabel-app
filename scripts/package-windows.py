@@ -16,6 +16,7 @@ import tempfile
 import tomllib
 
 from release_build import EXECUTABLE, ROOT, TARGET, build_executable
+from third_party import write_notices
 
 
 PACKAGING = ROOT / "packaging" / "windows"
@@ -154,6 +155,7 @@ def build_package(certificate):
             encoding="utf-8",
         )
         shutil.copyfile(executable, contents / f"{EXECUTABLE}.exe")
+        write_notices(contents, "windows")
         staged = Path(staging) / package.name
         run(tools / "makeappx.exe", "pack", "/d", contents, "/p", staged)
         if certificate:

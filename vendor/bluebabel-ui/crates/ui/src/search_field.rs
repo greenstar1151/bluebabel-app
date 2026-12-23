@@ -49,7 +49,11 @@ impl RenderOnce for SearchField {
             });
         });
         let enabled = !self.input.read(cx).presentation().is_disabled();
+        let typography = &theme.tokens.typography;
         div()
+            .font_family(typography.family)
+            .text_size(px(typography.body.size))
+            .line_height(px(typography.body.line_height))
             .relative()
             .w_full()
             .min_w_0()

@@ -1,15 +1,18 @@
 //! A vertically scrolling viewport with a trailing overlay scrollbar.
 
+use std::rc::Rc;
+
 use gpui::{
-    AnyElement, App, Bounds, Display, ElementId, InteractiveElement as _, IntoElement, Overflow,
-    ParentElement, Pixels, Point, Refineable as _, RenderOnce, ScrollHandle, Size,
-    StatefulInteractiveElement as _, StyleRefinement, Styled, Window, div, point, px, size,
+    AnyElement, App, Bounds, Display, ElementId, InteractiveElement as _, IntoElement,
+    KeyDownEvent, Overflow, ParentElement, Pixels, Point, Refineable as _, RenderOnce, Role,
+    ScrollHandle, SharedString, Size, StatefulInteractiveElement as _, StyleRefinement, Styled,
+    Window, div, point, px, size,
 };
-use gpui_base::{Scrollbar, ScrollbarHandle, ScrollbarMode};
+use gpui_base::{Scrollbar, ScrollbarAxis, ScrollbarHandle, ScrollbarMode};
 
 use crate::{
     interaction,
-    theme::{self, Theme},
+    theme::{self, Radius, Theme},
 };
 
 /// A viewport that scrolls its content vertically and shows the scroll
@@ -75,15 +78,28 @@ use crate::{
 ///
 /// # Accessibility
 ///
-/// Neither the region nor gpui-base's scrollbar reports an accessibility role
-/// or adds a tab stop, matching a plain scrolling `div`. Tab traversal moves
-/// directly through the focusable controls inside the content in layout order.
+/// By default, neither the region nor gpui-base's scrollbar reports an
+/// accessibility role or adds a tab stop, matching a plain scrolling `div`. Tab
+/// traversal moves directly through the focusable controls inside the content
+/// in layout order, and scrolls the control it reaches into view. It does not
+/// scroll to a [`SearchField`](crate::SearchField), a
+/// [`VirtualList`](crate::VirtualList) or a nested region that is a tab stop,
+/// because gpui-base does not know where they are.
+///
+/// A control that scrolls into view stops clear of the track insets. One that
+/// is already inside the region stays where it is, even behind an inset:
+/// gpui-base compares it with the whole region and sees no need to scroll.
+///
+/// Content without focusable controls, such as a long text, can only be read
+/// to its end with the keyboard when the region itself is a tab stop. See
+/// [`keyboard_scroll`](Self::keyboard_scroll).
 #[derive(IntoElement)]
 pub struct ScrollArea {
     id: ElementId,
     scroll: Option<ScrollHandle>,
     inset_top: Pixels,
     inset_bottom: Pixels,
+    label: Option<SharedString>,
     style: StyleRefinement,
     children: Vec<AnyElement>,
 }
@@ -100,6 +116,7 @@ impl ScrollArea {
             scroll: None,
             inset_top: px(0.),
             inset_bottom: px(0.),
+            label: None,
             style: StyleRefinement::default(),
             children: Vec::new(),
         }
@@ -122,6 +139,14 @@ impl ScrollArea {
     /// Content still scrolls behind that strip.
     pub fn scrollbar_inset_bottom(mut self, inset: impl Into<Pixels>) -> Self {
         self.inset_bottom = inset.into().max(px(0.));
+        self
+    }
+
+    /// Makes the region a tab stop, which assistive technology sees as a region
+    /// named `label`. While it has focus, the arrow keys, Page Up, Page Down,
+    /// Home and End scroll it.
+    pub fn keyboard_scroll(mut self, label: impl Into<SharedString>) -> Self {
+        self.label = Some(label.into());
         self
     }
 }
@@ -223,6 +248,60 @@ impl ScrollbarHandle for InsetScrollHandle {
     }
 }
 
+/// How far an arrow key scrolls.
+const KEY_STEP: Pixels = px(40.);
+
+/// Where `key` scrolls a region to that shows `visible` of its content clear of the
+/// track insets, or nothing for a key that does not scroll.
+fn key_offset(key: &str, scroll: &ScrollHandle, visible: Pixels) -> Option<Pixels> {
+    let now = scroll.offset().y;
+    let end = -scroll.max_offset().y.max(px(0.));
+    // A page leaves the last lines in view, where reading goes on.
+    let page = (visible - KEY_STEP).max(KEY_STEP);
+    let y = match key {
+        "up" => now + KEY_STEP,
+        "down" => now - KEY_STEP,
+        "pageup" => now + page,
+        "pagedown" => now - page,
+        "home" => px(0.),
+        "end" => end,
+        _ => return None,
+    };
+    Some(y.clamp(end, px(0.)))
+}
+
+/// Scrolls a control that Tab reaches clear of the track insets, with room for
+/// its focus outline.
+///
+/// gpui-base aligns the control with the edge of the viewport. The way past
+/// that edge is added here, because gpui-base ignores a viewport that is
+/// smaller than what the content is clipped to.
+struct RevealHandle {
+    handle: ScrollHandle,
+    top: Pixels,
+    bottom: Pixels,
+}
+
+impl ScrollbarHandle for RevealHandle {
+    fn viewport_bounds(&self) -> Bounds<Pixels> {
+        self.handle.viewport_bounds()
+    }
+
+    fn offset(&self) -> Point<Pixels> {
+        self.handle.offset()
+    }
+
+    fn set_offset(&self, offset: Point<Pixels>) {
+        let past = if offset.y > self.handle.offset().y { self.top } else { -self.bottom };
+        let end = -self.handle.max_offset().y.max(px(0.));
+        self.handle.set_offset(point(offset.x, (offset.y + past).clamp(end, px(0.))));
+    }
+
+    fn content_size(&self) -> Size<Pixels> {
+        self.handle.content_size()
+    }
+}
+
 /// Splits caller styles between the outer box and the scrolling viewport.
 ///
 /// Outer placement, sizing, margin, border and surface appearance stay on the
@@ -272,8 +351,46 @@ impl RenderOnce for ScrollArea {
         });
         let (outer_style, inner_style) = split_style(self.style, !self.children.is_empty());
 
-        let mut outer = div().id(self.id.clone()).relative().flex().flex_col();
+        let controls = &theme.tokens.controls;
+        let outline = px(controls.focus_outline_offset + controls.focus_outline_width);
+        let reveal = RevealHandle {
+            handle: scroll.clone(),
+            top: self.inset_top + outline,
+            bottom: self.inset_bottom + outline,
+        };
+        let outer = div().id(self.id.clone()).relative().flex().flex_col();
+        let mut outer =
+            Scrollbar::bind_scroll_parent(outer, Rc::new(reveal), ScrollbarAxis::Vertical);
         outer.style().refine(&outer_style);
+        let mut focus_border = None;
+        if let Some(label) = self.label {
+            interaction::debug_assert_named("ScrollArea", &self.id, Some(&label));
+            let focus = interaction::focus_handle(&self.id, window, cx).tab_stop(true);
+            focus_border = interaction::focus_visible(&focus, window).then(|| {
+                div()
+                    .absolute()
+                    .inset_0()
+                    .rounded(theme.radius(Radius::Medium))
+                    .border(px(controls.focus_outline_width))
+                    .border_color(theme.palette().on_surface)
+            });
+            let scroll = scroll.clone();
+            let insets = self.inset_top + self.inset_bottom;
+            outer = outer.role(Role::Region).aria_label(label).track_focus(&focus).on_key_down(
+                move |event: &KeyDownEvent, window, cx| {
+                    let keystroke = &event.keystroke;
+                    if !focus.is_focused(window) || keystroke.modifiers.modified() {
+                        return;
+                    }
+                    let visible = scroll.bounds().size.height - insets;
+                    if let Some(y) = key_offset(&keystroke.key, &scroll, visible) {
+                        scroll.set_offset(point(scroll.offset().x, y));
+                        window.refresh();
+                        cx.stop_propagation();
+                    }
+                },
+            );
+        }
 
         let mut viewport = div()
             .id(interaction::channel(&self.id, "viewport"))
@@ -294,7 +411,7 @@ impl RenderOnce for ScrollArea {
         .mode(ScrollbarMode::Hover)
         .styles(|_| theme::scrollbar_styles(&theme));
 
-        outer.child(viewport.children(self.children)).child(scrollbar)
+        outer.child(viewport.children(self.children)).children(focus_border).child(scrollbar)
     }
 }
 
@@ -919,5 +1036,133 @@ mod tests {
         assert_eq!(reduced.next_frame(), 0);
         let (_, color, _) = thumb_quads(&mut reduced)[0];
         assert!((color.a - Tokens::DEFAULT.scrollbar.thumb_opacity).abs() < 0.02);
+    }
+
+    struct Form {
+        focus: FocusHandle,
+        scroll: ScrollHandle,
+    }
+
+    impl Render for Form {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let gap = || div().h(px(400.)).flex_none();
+            div().track_focus(&self.focus).child(
+                ScrollArea::new("form")
+                    .track_scroll(&self.scroll)
+                    .w(px(240.))
+                    .h(px(200.))
+                    .child(Button::new("first").label("First"))
+                    .child(gap())
+                    .child(Button::new("last").label("Last")),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn tab_scrolls_the_control_it_reaches_into_view(cx: &mut TestAppContext) {
+        let mut stage = Stage::open(cx, |focus| Form { focus, scroll: ScrollHandle::new() });
+        let end = stage.read(|form| -form.scroll.max_offset().y);
+        assert!(end < px(0.));
+
+        stage.key("tab");
+        assert_eq!(stage.semantics("first").focused(), Some(true));
+        assert_eq!(stage.read(|form| form.scroll.offset().y), px(0.));
+        stage.key("tab");
+        assert_eq!(stage.semantics("last").focused(), Some(true));
+        assert_eq!(stage.read(|form| form.scroll.offset().y), end);
+        stage.key("shift-tab");
+        assert_eq!(stage.read(|form| form.scroll.offset().y), px(0.));
+    }
+
+    struct Inset {
+        focus: FocusHandle,
+        scroll: ScrollHandle,
+    }
+
+    impl Render for Inset {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            let gap = || div().h(px(400.)).flex_none();
+            div().track_focus(&self.focus).child(
+                ScrollArea::new("pane")
+                    .track_scroll(&self.scroll)
+                    .scrollbar_inset_top(px(40.))
+                    .scrollbar_inset_bottom(px(20.))
+                    .w(px(240.))
+                    .h(px(200.))
+                    .child(gap())
+                    .child(Button::new("first").label("First"))
+                    .child(gap())
+                    .child(Button::new("last").label("Last"))
+                    .child(gap()),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn tab_brings_a_control_and_its_outline_clear_of_the_insets(cx: &mut TestAppContext) {
+        let mut stage = Stage::open(cx, |focus| Inset { focus, scroll: ScrollHandle::new() });
+        let outline = |stage: &mut Stage<'_, Inset>| {
+            stage.draw();
+            let outlines = stage.outlines();
+            assert_eq!(outlines.len(), 1);
+            (outlines[0].top(), outlines[0].bottom())
+        };
+        stage.key("tab");
+        assert_eq!(stage.semantics("first").focused(), Some(true));
+        assert_eq!(outline(&mut stage).1, px(180.));
+        stage.key("tab");
+        assert_eq!(stage.semantics("last").focused(), Some(true));
+        assert_eq!(outline(&mut stage).1, px(180.));
+        stage.key("shift-tab");
+        assert_eq!(outline(&mut stage).0, px(40.));
+    }
+
+    struct Prose {
+        focus: FocusHandle,
+        scroll: ScrollHandle,
+    }
+
+    impl Render for Prose {
+        fn render(&mut self, _: &mut Window, _: &mut Context<Self>) -> impl IntoElement {
+            div()
+                .track_focus(&self.focus)
+                .child(
+                    ScrollArea::new("prose")
+                        .keyboard_scroll("License")
+                        .track_scroll(&self.scroll)
+                        .w(px(240.))
+                        .h(px(200.))
+                        .child(div().h(px(1000.)).flex_none()),
+                )
+                .child(Button::new("after").label("After"))
+        }
+    }
+
+    #[gpui::test]
+    fn the_keyboard_scrolls_a_region_that_is_a_tab_stop(cx: &mut TestAppContext) {
+        let mut stage = Stage::open(cx, |focus| Prose { focus, scroll: ScrollHandle::new() });
+        let offset = |stage: &mut Stage<'_, Prose>| stage.read(|prose| prose.scroll.offset().y);
+        stage.key("down");
+        assert_eq!(offset(&mut stage), px(0.), "the region has no focus yet");
+
+        stage.key("tab");
+        for (key, expected) in [
+            ("down", -40.),
+            ("pagedown", -200.),
+            ("up", -160.),
+            ("end", -800.),
+            ("pagedown", -800.),
+            ("pageup", -640.),
+            ("home", 0.),
+        ] {
+            stage.key(key);
+            assert_eq!(offset(&mut stage), px(expected), "after {key}");
+        }
+        let regions = stage.accessibility_nodes(Role::Region);
+        assert_eq!(regions.len(), 1);
+        assert_eq!(regions[0]["label"], "License");
+
+        stage.key("tab");
+        assert_eq!(stage.semantics("after").focused(), Some(true));
     }
 }

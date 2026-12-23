@@ -1,0 +1,28 @@
+Copyrights in the Rust Standard Library are retained by their contributors. For full
+authorship information, see the version control history or https://thanks.rust-lang.org.
+
+Except as noted below, the Rust Standard Library is licensed under the Apache License,
+Version 2.0 or the MIT license, at your option.
+
+The Rust Standard Library
+  License: Apache-2.0 OR MIT
+  Copyright: The Rust Project Developers (see https://thanks.rust-lang.org)
+
+library/core/src/unicode
+  License: Unicode-3.0
+  Copyright: 1991-2024 Unicode, Inc
+
+library/compiler-builtins
+  License: Apache-2.0 WITH LLVM-exception AND (Apache-2.0 OR MIT)
+  Copyright: 2003-2019 University of Illinois at Urbana-Champaign
+  Copyright: The Rust Project Developers (see https://thanks.rust-lang.org)
+
+library/backtrace
+  License: Apache-2.0 OR MIT
+  Copyright: 2014 Alex Crichton
+  Copyright: The Rust Project Developers (see https://thanks.rust-lang.org)
+
+library/std/src/sync/mpmc
+  License: Apache-2.0 OR MIT
+  Copyright: 2019 The Crossbeam Project Developers
+  Copyright: The Rust Project Developers (see https://thanks.rust-lang.org)

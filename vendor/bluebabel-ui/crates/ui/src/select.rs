@@ -132,7 +132,11 @@ struct ListState<T> {
 impl<T: Clone + PartialEq + 'static> ListState<T> {
     fn new(window: &mut Window, cx: &mut Context<Self>) -> Self {
         let focus = cx.focus_handle();
-        let blur = cx.on_blur(&focus, window, |state, _, cx| state.close(cx));
+        // GPUI calls this listener while it draws. A change made during a draw does not
+        // request another frame, so the list closes after the draw.
+        let blur = cx.on_blur(&focus, window, |_, window, cx| {
+            cx.defer_in(window, |state, _, cx| state.close(cx));
+        });
         Self { active: None, open: None, focus, scroll: ScrollHandle::new(), _blur: blur }
     }
 
@@ -454,5 +458,15 @@ mod tests {
         stage.click(option);
         assert_eq!(stage.read(|h| (h.selected, h.changes)), (2, 1));
         assert_eq!(stage.semantics("device").focused(), Some(true));
+    }
+
+    #[gpui::test]
+    fn the_list_closes_with_the_focus_without_another_event(cx: &mut TestAppContext) {
+        let mut stage = Stage::open(cx, |focus| Harness { focus, selected: 0, changes: 0 });
+        stage.key("tab");
+        stage.key("space");
+        assert_eq!(stage.semantics("device").expanded(), Some(true));
+        stage.key_without_drawing("tab");
+        assert_eq!(stage.semantics("device").expanded(), Some(false));
     }
 }

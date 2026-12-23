@@ -1,0 +1,7 @@
+BlueBabel for Linux contains code generated from the blur.xml protocol description in
+plasma-wayland-protocols. That description is part of the source code of the
+wayland-protocols-plasma package.
+
+Copyright 2015 Martin Gräßlin
+Copyright 2015 Marco Martin
+License: LGPL-2.1-or-later
