@@ -7,7 +7,7 @@ use gpui::{
     ParentElement, Pixels, Point, RenderOnce, Role, SharedString, Stateful,
     StatefulInteractiveElement, StyleRefinement, Styled, Window, canvas, deferred, div, px,
 };
-use gpui_base::{Align, POPUP_PRIORITY, Placement, PopoverState, Positioner};
+use gpui_base::{Align, POPUP_PRIORITY, Placement, PopoverState, Positioner, layer_priority};
 
 use crate::{Button, ButtonVariant, ControlSize, Radius, Space, Surface, Theme, interaction};
 
@@ -124,7 +124,8 @@ impl RenderOnce for AnchoredPanel {
                     .occlude()
                     .child(content),
             )
-            .with_priority(POPUP_PRIORITY),
+            // Above the dialog that holds the trigger, when there is one.
+            .with_priority(layer_priority(POPUP_PRIORITY)),
         )
     }
 }
@@ -225,6 +226,14 @@ impl RenderOnce for Popover {
                 .tab_group()
                 .track_focus(&dialog_focus)
                 .key_context("PopoverContent")
+                // A gpui-base dialog around the popover confirms on an Enter
+                // that nothing has claimed.
+                .on_key_down(|event, window, _| {
+                    let keystroke = &event.keystroke;
+                    if keystroke.key == "enter" && !keystroke.modifiers.modified() {
+                        window.prevent_default();
+                    }
+                })
                 .on_action(window.listener_for(&state, PopoverState::on_action_cancel))
                 .on_mouse_down_out(move |event, window, cx| {
                     if !bounds.contains(event.position) {
@@ -276,5 +285,69 @@ mod tests {
         stage.click(point);
         let opened = stage.cx.update(|_, cx| gpui_base::GlobalState::is_in_deferred_context(cx));
         assert!(!opened);
+    }
+
+    const BACKDROP: gpui::Hsla = gpui::Hsla { h: 0.66, s: 1.0, l: 0.5, a: 1.0 };
+
+    /// A gpui-base dialog with a popover in it.
+    struct InDialog {
+        focus: FocusHandle,
+        dialog: FocusHandle,
+        pressed: Rc<Cell<usize>>,
+        closed: Rc<Cell<bool>>,
+    }
+
+    impl Render for InDialog {
+        fn render(&mut self, _: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+            let (pressed, closed) = (self.pressed.clone(), self.closed.clone());
+            let nested = Button::new("nested")
+                .label("Contents")
+                .on_click(move |_, _, _| pressed.set(pressed.get() + 1));
+            div().track_focus(&self.focus).size_full().child(
+                gpui_base::Dialog::new(cx)
+                    .focus_handle(self.dialog.clone())
+                    .on_open_change(move |open, _, _, _| closed.set(!open))
+                    .backdrop(div().size_full().occlude().bg(BACKDROP))
+                    .popup(
+                        gpui_base::DialogPopup::new()
+                            .child(Popover::new("details", "Details", nested)),
+                    ),
+            )
+        }
+    }
+
+    #[gpui::test]
+    fn a_popover_in_a_dialog_opens_above_it_and_keeps_enter(cx: &mut TestAppContext) {
+        let dialog = cx.update(|cx| cx.focus_handle());
+        let (pressed, closed) = (Rc::new(Cell::new(0)), Rc::new(Cell::new(false)));
+        let mut stage = Stage::open(cx, |focus| InDialog {
+            focus,
+            dialog: dialog.clone(),
+            pressed: pressed.clone(),
+            closed: closed.clone(),
+        });
+        stage.cx.update(|window, cx| dialog.focus(window, cx));
+        stage.draw();
+        let trigger = stage.semantics((ElementId::from("details"), "trigger")).bounds().center();
+        stage.click(trigger);
+        let nested = stage.semantics("nested").bounds().center();
+        let on_top = stage.cx.update(|window, _| {
+            let point = nested.scale(window.scale_factor());
+            let mut quads = window.painted_quads();
+            quads.retain(|quad| quad.bounds.contains(&point));
+            quads.pop().and_then(|quad| quad.background.as_solid())
+        });
+        assert_ne!(on_top, Some(BACKDROP));
+        stage.click(nested);
+        assert_eq!(pressed.get(), 1);
+
+        // Nothing in the popover acts on Enter while the popover itself has
+        // focus, and the dialog must not take the key for its own.
+        stage.click(trigger);
+        stage.click(trigger);
+        stage.key("enter");
+        assert!(!closed.get());
+        assert_eq!(pressed.get(), 1);
+        stage.semantics("nested");
     }
 }

@@ -1,8 +1,8 @@
 use bluebabel_rfcomm::{BluetoothAuthorization, PairedDevice};
 use gpui_base::test_support::find;
 use gpui_kit::{
-    AnyWindowHandle, App, AppContext as _, Entity, KeyDownEvent, KeyUpEvent, Keystroke,
-    TestAppContext, VisualTestContext, WindowOptions,
+    AnyWindowHandle, App, AppContext as _, Entity, KeyDownEvent, KeyUpEvent, Keystroke, Render,
+    TestAppContext, VisualTestContext, Window, WindowOptions,
 };
 
 use super::{
@@ -12,6 +12,16 @@ use super::{
 /// The app's devices with no plugin registered and nothing listed yet.
 pub(super) fn devices(authorization: BluetoothAuthorization, cx: &mut App) -> Entity<Devices> {
     cx.new(|_| Devices::new(Live::new(Registry::new(&[])), authorization))
+}
+
+/// Opens a window on the view `build` returns and waits until it is open.
+pub(super) fn open_window<V: Render>(
+    options: WindowOptions,
+    cx: &mut TestAppContext,
+    build: impl FnOnce(&mut Window, &mut App) -> Entity<V> + 'static,
+) -> (AnyWindowHandle, Entity<V>) {
+    let opening = cx.update(|cx| gpui_kit::open_window(options, cx, build));
+    cx.foreground_executor().block_test(opening).unwrap()
 }
 
 /// Lists `paired` as the devices paired with this computer.
@@ -27,17 +37,16 @@ pub(super) fn set_paired(
 
 #[gpui_kit::test]
 fn the_close_key_closes_after_the_focused_connection_button_disappears(cx: &mut TestAppContext) {
-    let (handle, view) = cx.update(|cx| {
+    cx.update(|cx| {
         gpui_kit::init(cx);
         bluebabel_ui::init(cx.window_appearance(), cx);
         register_window_commands(cx);
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| {
-                let devices = devices(BluetoothAuthorization::Allowed, cx);
-                DeviceView::new(None, Some(devices), window, cx)
-            })
+    });
+    let (handle, view) = open_window(WindowOptions::default(), cx, |window, cx| {
+        cx.new(|cx| {
+            let devices = devices(BluetoothAuthorization::Allowed, cx);
+            DeviceView::new(None, Some(devices), window, cx)
         })
-        .unwrap()
     });
     let device = PairedDevice {
         name: "Headset".into(),
@@ -128,13 +137,12 @@ fn preview_window_renders_battery_and_noise_control_group(cx: &mut TestAppContex
         placement: Default::default(),
     };
 
-    let (handle, _) = cx.update(|cx| {
+    cx.update(|cx| {
         gpui_kit::init(cx);
         bluebabel_ui::init(cx.window_appearance(), cx);
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| DeviceView::new(Some(snapshot), None, window, cx))
-        })
-        .unwrap()
+    });
+    let (handle, _) = open_window(WindowOptions::default(), cx, |window, cx| {
+        cx.new(|cx| DeviceView::new(Some(snapshot), None, window, cx))
     });
     cx.update_window(handle, |_, window, cx| {
         window.draw(cx).clear(cx);
@@ -190,13 +198,12 @@ fn a_battery_readout_says_where_its_component_is_unless_it_is_worn(cx: &mut Test
         },
         ..Default::default()
     };
-    let (handle, _) = cx.update(|cx| {
+    cx.update(|cx| {
         gpui_kit::init(cx);
         bluebabel_ui::init(cx.window_appearance(), cx);
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| DeviceView::new(Some(snapshot), None, window, cx))
-        })
-        .unwrap()
+    });
+    let (handle, _) = open_window(WindowOptions::default(), cx, |window, cx| {
+        cx.new(|cx| DeviceView::new(Some(snapshot), None, window, cx))
     });
     cx.update_window(handle, |_, window, cx| {
         window.draw(cx).clear(cx);
@@ -231,17 +238,16 @@ fn press_key(cx: &mut TestAppContext, handle: AnyWindowHandle, key: &str) {
 
 #[gpui_kit::test]
 fn keyboard_selects_devices_and_expands_other_devices(cx: &mut TestAppContext) {
-    let (handle, view) = cx.update(|cx| {
+    cx.update(|cx| {
         gpui_kit::init(cx);
         bluebabel_ui::init(cx.window_appearance(), cx);
         register_window_commands(cx);
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| {
-                let devices = devices(BluetoothAuthorization::Allowed, cx);
-                DeviceView::new(None, Some(devices), window, cx)
-            })
+    });
+    let (handle, view) = open_window(WindowOptions::default(), cx, |window, cx| {
+        cx.new(|cx| {
+            let devices = devices(BluetoothAuthorization::Allowed, cx);
+            DeviceView::new(None, Some(devices), window, cx)
         })
-        .unwrap()
     });
     let devices = vec![
         PairedDevice {
@@ -323,17 +329,16 @@ fn keyboard_selects_devices_and_expands_other_devices(cx: &mut TestAppContext) {
 
 #[gpui_kit::test]
 fn denied_authorization_keeps_permission_recovery_visible(cx: &mut TestAppContext) {
-    let (handle, view) = cx.update(|cx| {
+    cx.update(|cx| {
         gpui_kit::init(cx);
         bluebabel_ui::init(cx.window_appearance(), cx);
         register_window_commands(cx);
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| {
-                let devices = devices(BluetoothAuthorization::Denied, cx);
-                DeviceView::new(None, Some(devices), window, cx)
-            })
+    });
+    let (handle, view) = open_window(WindowOptions::default(), cx, |window, cx| {
+        cx.new(|cx| {
+            let devices = devices(BluetoothAuthorization::Denied, cx);
+            DeviceView::new(None, Some(devices), window, cx)
         })
-        .unwrap()
     });
     set_paired(&view, Vec::new(), cx);
     cx.update_window(handle, |_, window, cx| {
@@ -365,11 +370,8 @@ fn the_listed_devices_outlive_the_window_that_listed_them(cx: &mut TestAppContex
     });
     let open = |cx: &mut TestAppContext| {
         let devices = devices.clone();
-        cx.update(|cx| {
-            gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-                cx.new(|cx| DeviceView::new(None, Some(devices), window, cx))
-            })
-            .unwrap()
+        open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| DeviceView::new(None, Some(devices), window, cx))
         })
     };
 

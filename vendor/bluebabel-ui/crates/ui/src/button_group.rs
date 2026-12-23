@@ -501,7 +501,11 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for ButtonGroup<T> {
             handles[stop].focus(window, cx);
         }
 
-        let on_key_down = self.on_change.clone().map(|on_change| {
+        // gpui-base's group moves focus on the arrow keys itself, wrapping
+        // around at the ends. This listener runs before that one and leaves
+        // it nothing to do.
+        let on_key_down = {
+            let on_change = self.on_change.clone();
             let values: Vec<T> =
                 self.segments.iter().map(|segment| segment.value.clone()).collect();
             let (slots, handles) = (slots.clone(), handles.clone());
@@ -510,6 +514,12 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for ButtonGroup<T> {
                     return;
                 }
                 let Some(movement) = Move::from_key(event.keystroke.key.as_str()) else {
+                    return;
+                };
+                let Some(on_change) = &on_change else {
+                    // The keys ask for nothing here and stay available to
+                    // the elements around the group.
+                    window.prevent_default();
                     return;
                 };
                 let Some(from) = handles.iter().position(|handle| handle.is_focused(window)) else {
@@ -525,7 +535,7 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for ButtonGroup<T> {
                     }
                 }
             }
-        });
+        };
 
         // A segment's neighbours are painted after it and would cover its
         // focus outline, so the outline is painted by the group, last.
@@ -534,12 +544,9 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for ButtonGroup<T> {
 
         let mut group = gpui_base::RadioGroup::new(self.id)
             .axis(Axis::Horizontal)
-            // AccessKit's platform adapters read the size of a set from the
-            // container of its items, not from the items.
-            .aria_size_of_set(count)
             .when_some(self.accessibility_label, |group, label| group.aria_label(label))
             .when_some(self.focus_handle, |group, handle| group.track_focus(&handle))
-            .when_some(on_key_down, |group, on_key_down| group.on_key_down(on_key_down))
+            .on_key_down(on_key_down)
             .relative()
             .gap(px(tokens.gap))
             .map(|group| match segment_width {
@@ -642,12 +649,7 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for ButtonGroup<T> {
                     .track_focus(handle)
                     .checked(slot.selected)
                     .disabled(!keeps_focus)
-                    .tab_stop(tab_stop == Some(index))
-                    // Counted from zero: the value reaches AccessKit unchanged,
-                    // and its platform adapters add one before reporting it.
-                    // A one-based value is announced as "2 of 3" for the first
-                    // segment.
-                    .set_position(index, count)
+                    .set_position(index + 1, count)
                     .accessibility_label(name)
                     .when_some(on_change, |radio, on_change| {
                         radio.on_change(move |_, _, window, cx| on_change(&value, window, cx))
@@ -1362,6 +1364,30 @@ mod tests {
     }
 
     #[gpui::test]
+    fn segments_report_their_place_and_the_group_its_size(cx: &mut TestAppContext) {
+        let mut stage = open(cx, |_| {});
+        let mut segments: Vec<_> = stage
+            .accessibility_nodes(gpui::Role::RadioButton)
+            .iter()
+            .map(|segment| (segment["position_in_set"].as_u64(), segment["label"].clone()))
+            .collect();
+        segments.sort_by_key(|(position, _)| *position);
+        // The tree counts from zero, and the platform adapters add one.
+        assert_eq!(
+            segments,
+            [
+                (Some(0), "Off".into()),
+                (Some(1), "Noise cancelling".into()),
+                (Some(2), "Ambient".into())
+            ]
+        );
+        // The adapters read the size of a set from the container of its items.
+        let groups = stage.accessibility_nodes(gpui::Role::RadioGroup);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0]["size_of_set"], 3);
+    }
+
+    #[gpui::test]
     fn a_reported_value_is_disabled_once_it_is_left(cx: &mut TestAppContext) {
         let mut stage = open(cx, |harness| {
             harness.reports_adaptive = true;
@@ -1554,6 +1580,15 @@ mod tests {
         stage.key("tab");
         stage.key("right");
         assert_eq!(selected(&mut stage), Some(Mode::Cancelling));
+        let quads = |stage: &mut Stage<'_, Harness>| {
+            stage.cx.update(|window, _| format!("{:?}", window.painted_quads()))
+        };
+        let drawn = quads(&mut stage);
+        // gpui-base asks for one frame to move the group's tab stop, and
+        // nothing on screen changes in it.
+        assert_eq!(stage.next_frame(), 1);
+        stage.draw();
+        assert_eq!(quads(&mut stage), drawn);
         assert_eq!(stage.next_frame(), 0);
     }
 

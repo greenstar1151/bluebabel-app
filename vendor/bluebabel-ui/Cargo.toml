@@ -10,5 +10,5 @@ publish = false
 
 [workspace.dependencies]
 bluebabel-ui-tokens = { path = "crates/tokens" }
-gpui = { package = "gpui-pre", version = "=0.3.12" }
-gpui-base = "=0.9.1"
+gpui = "=0.3.0"
+gpui-base = "=1.1.0"

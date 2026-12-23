@@ -4,7 +4,7 @@ use gpui_kit::{
     AnyWindowHandle, AppContext as _, Entity, TestAppContext, VisualTestContext, WindowOptions,
 };
 
-use super::window_tests::{devices, set_paired};
+use super::window_tests::{devices, open_window, set_paired};
 use super::{DeviceView, register_window_commands};
 
 /// Opens the popover layout over `paired` and draws it.
@@ -12,15 +12,14 @@ fn open_popover(
     paired: Vec<PairedDevice>,
     cx: &mut TestAppContext,
 ) -> (AnyWindowHandle, Entity<DeviceView>) {
-    let (handle, view) = cx.update(|cx| {
+    let devices = cx.update(|cx| {
         gpui_kit::init(cx);
         bluebabel_ui::init(cx.window_appearance(), cx);
         register_window_commands(cx);
-        let devices = devices(BluetoothAuthorization::Allowed, cx);
-        gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| DeviceView::popover(devices, gpui_kit::px(600.), window, cx))
-        })
-        .unwrap()
+        devices(BluetoothAuthorization::Allowed, cx)
+    });
+    let (handle, view) = open_window(WindowOptions::default(), cx, |window, cx| {
+        cx.new(|cx| DeviceView::popover(devices, gpui_kit::px(600.), window, cx))
     });
     set_paired(&view, paired, cx);
     cx.update_window(handle, |_, window, cx| {
@@ -122,13 +121,9 @@ fn escape_closes_a_popover(cx: &mut TestAppContext) {
 #[gpui_kit::test]
 fn a_popover_closes_when_it_loses_the_keyboard_focus(cx: &mut TestAppContext) {
     let (popover, _) = open_popover(vec![headset("Alpha", "AA")], cx);
-    let other = cx.update(|cx| {
-        let devices = devices(BluetoothAuthorization::Allowed, cx);
-        let (other, _) = gpui_kit::open_window(WindowOptions::default(), cx, |window, cx| {
-            cx.new(|cx| DeviceView::new(None, Some(devices), window, cx))
-        })
-        .unwrap();
-        other
+    let devices = cx.update(|cx| devices(BluetoothAuthorization::Allowed, cx));
+    let (other, _) = open_window(WindowOptions::default(), cx, |window, cx| {
+        cx.new(|cx| DeviceView::new(None, Some(devices), window, cx))
     });
     cx.update_window(other, |_, window, _| window.activate_window())
         .unwrap();

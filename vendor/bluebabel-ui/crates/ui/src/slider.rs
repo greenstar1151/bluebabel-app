@@ -8,10 +8,9 @@ use std::{
 
 use bluebabel_ui_tokens::{ControlTokens, SliderTokens};
 use gpui::{
-    App, Bounds, Context, Corners, DispatchPhase, ElementId, Entity, FocusHandle, Hsla,
-    InteractiveElement as _, IntoElement, KeyDownEvent, ParentElement as _, Pixels, RenderOnce,
-    SharedString, Styled as _, Subscription, TouchDragEvent, TouchPhase, Window, canvas, div, fill,
-    point, prelude::FluentBuilder as _, px, size,
+    App, Bounds, Context, Corners, ElementId, Entity, FocusHandle, Hsla, InteractiveElement as _,
+    IntoElement, KeyDownEvent, ParentElement as _, Pixels, RenderOnce, SharedString, Styled as _,
+    Subscription, Window, canvas, div, fill, point, prelude::FluentBuilder as _, px, size,
 };
 use gpui_base::slider::{SliderEvent, SliderState, SliderValue};
 
@@ -588,8 +587,6 @@ struct Shared {
     value: Cell<f32>,
     /// The value last requested, while no commit has followed it.
     pending: Cell<Option<f32>>,
-    /// Whether a touch that started on the slider is still down.
-    touched: Cell<bool>,
     on_change: RefCell<Option<ValueHandler>>,
     on_commit: RefCell<Option<ValueHandler>>,
 }
@@ -627,7 +624,6 @@ impl Shared {
     /// disabled while it is held: its handlers are not called from then on.
     fn abandon(&self) {
         self.pending.set(None);
-        self.touched.set(false);
     }
 }
 
@@ -638,32 +634,20 @@ struct Link {
 }
 
 impl Link {
-    fn new(
-        base: &Entity<SliderState>,
-        pointer: &Entity<Interaction>,
-        window: &mut Window,
-        cx: &mut Context<Self>,
-    ) -> Self {
+    fn new(base: &Entity<SliderState>, window: &mut Window, cx: &mut Context<Self>) -> Self {
         let shared = Rc::new(Shared {
             scale: Cell::new(Scale::new(0.0, 0.0, None)),
             value: Cell::new(0.0),
             pending: Cell::new(None),
-            touched: Cell::new(false),
             on_change: RefCell::new(None),
             on_commit: RefCell::new(None),
         });
+        // Every interaction ends with a release: a pointer or touch drag when
+        // it is let go, a step taken through assistive technology at once.
         let events = cx.subscribe_in(base, window, {
-            let (shared, pointer) = (shared.clone(), pointer.clone());
+            let shared = shared.clone();
             move |_, _, event: &SliderEvent, window, cx| match event {
-                SliderEvent::Change(value) => {
-                    shared.request(value.end(), window, cx);
-                    // A change that arrives while neither a button nor a
-                    // touch is held is a step taken through assistive
-                    // technology, which no release will follow.
-                    if !pointer.read(cx).pressed && !shared.touched.get() {
-                        shared.commit(window, cx);
-                    }
-                }
+                SliderEvent::Change(value) => shared.request(value.end(), window, cx),
                 SliderEvent::Release(_) => shared.commit(window, cx),
             }
         });
@@ -687,27 +671,6 @@ fn synchronize(base: &Entity<SliderState>, scale: Scale, value: f32, cx: &mut Ap
                 .max(scale.max)
                 .step(step)
                 .default_value(value);
-        }
-    });
-}
-
-/// Records in `shared` whether a touch that started within `bounds` is down.
-///
-/// A touch drag is not a button press, so the pointer state the slider
-/// tracks for its feedback does not show it. Without this a touch drag
-/// would look like a series of assistive-technology steps and commit each
-/// one.
-fn watch_touches(bounds: Bounds<Pixels>, shared: Rc<Shared>, window: &mut Window) {
-    window.on_mouse_event(move |event: &TouchDragEvent, phase, _, _| {
-        // gpui-base claims the drag while the event bubbles and stops it
-        // there, so the touch is noted on the way down.
-        if phase != DispatchPhase::Capture {
-            return;
-        }
-        match event.phase {
-            TouchPhase::Started => shared.touched.set(bounds.contains(&event.start_position)),
-            TouchPhase::Moved => {}
-            TouchPhase::Ended | TouchPhase::Cancelled => shared.touched.set(false),
         }
     });
 }
@@ -798,7 +761,7 @@ impl RenderOnce for Slider {
             .use_keyed_state(interaction::channel(&id, "state"), cx, |_, _| SliderState::new());
         let shared = window
             .use_keyed_state(interaction::channel(&id, "link"), cx, |window, cx| {
-                Link::new(&base, &state, window, cx)
+                Link::new(&base, window, cx)
             })
             .read(cx)
             .shared
@@ -870,15 +833,9 @@ impl RenderOnce for Slider {
                     layout
                 }
             },
-            {
-                let shared = shared.clone();
-                move |bounds, layout, window, _| {
-                    if !disabled {
-                        watch_touches(bounds, shared, window);
-                    }
-                    let stops = scale.marks(show_stops, layout.travel, tokens.stop_spacing);
-                    paint(bounds, &tokens, inset, &layout, &stops, &colors, window);
-                }
+            move |bounds, layout, window, _| {
+                let stops = scale.marks(show_stops, layout.travel, tokens.stop_spacing);
+                paint(bounds, &tokens, inset, &layout, &stops, &colors, window);
             },
         )
         .absolute()
@@ -937,15 +894,16 @@ impl RenderOnce for Slider {
         };
 
         // gpui-base's slider takes neither key nor hover listeners, so the
-        // element around it carries them. Keys reach it because the focused
-        // slider is its descendant.
+        // element around it carries them. The slider moves its own state on
+        // the same keys, by steps that need not agree with `Scale::moved`, so
+        // keys are handled on their way down, before they reach it.
         let control = div()
             .id("control")
             .flex_1()
             .min_w(px(tokens.min_width))
             .h(px(controls.min_target))
             .when(!disabled, |control| {
-                control.cursor_pointer().observe_interaction(&state).on_key_down(on_key_down)
+                control.cursor_pointer().observe_interaction(&state).capture_key_down(on_key_down)
             })
             .child(
                 gpui_base::Slider::new(&base)
@@ -996,7 +954,7 @@ mod tests {
     use super::*;
     use crate::testing::{Probe, Stage, measured, probe};
     use bluebabel_ui_tokens::Tokens;
-    use gpui::{Render, Role, TestAppContext};
+    use gpui::{Render, Role, TestAppContext, TouchDragEvent, TouchPhase};
 
     const TOKENS: SliderTokens = Tokens::DEFAULT.slider;
     const CONTROLS: ControlTokens = Tokens::DEFAULT.controls;
@@ -1502,13 +1460,12 @@ mod tests {
         use std::cell::RefCell;
 
         // gpui-base performs an assistive technology's increment by
-        // stepping its state, which reports a change and no release.
+        // stepping its state, which reports a change and its release.
         let mut stage = open(cx, |_| {});
         let log = Rc::new(RefCell::new(Vec::new()));
-        let (base, pointer, _link) = stage.cx.update(|window, cx| {
+        let (base, _link) = stage.cx.update(|window, cx| {
             let base = cx.new(|_| SliderState::new().step(1.0).default_value(40.0));
-            let pointer = cx.new(|_| Interaction::default());
-            let link = cx.new(|cx| Link::new(&base, &pointer, window, cx));
+            let link = cx.new(|cx| Link::new(&base, window, cx));
             let shared = link.read(cx).shared.clone();
             shared.scale.set(Scale::new(0.0, 100.0, Some(1.0)));
             shared.value.set(40.0);
@@ -1520,7 +1477,7 @@ mod tests {
             };
             *shared.on_change.borrow_mut() = record("change");
             *shared.on_commit.borrow_mut() = record("commit");
-            (base, pointer, link)
+            (base, link)
         });
         let step = |stage: &mut Stage<'_, Harness>, delta: f32| {
             stage.cx.update(|window, cx| {
@@ -1529,12 +1486,6 @@ mod tests {
         };
         step(&mut stage, 1.0);
         assert_eq!(*log.borrow(), [("change", 41.0), ("commit", 41.0)]);
-
-        // While a button is held, changes wait for its release.
-        log.borrow_mut().clear();
-        stage.cx.update(|_, cx| pointer.update(cx, |pointer, _| pointer.pressed = true));
-        step(&mut stage, 1.0);
-        assert_eq!(*log.borrow(), [("change", 42.0)]);
     }
 
     #[gpui::test]

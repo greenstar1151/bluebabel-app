@@ -12,10 +12,8 @@
 //! this crate is built against, and at startup calls `gpui_base::init` and
 //! [`init`] (or [`Theme::set`] with tokens of its own). Each window's root
 //! view is a `gpui_base::Root`, which is what makes Tab move focus between
-//! controls. Tab travels from the focused element, so one element of a
-//! window, typically its outermost, tracks a focus handle that is given
-//! focus when the window opens; in a window where nothing has focus, Tab
-//! does nothing.
+//! controls. In a window where nothing has focus, Tab goes to the first
+//! control and Shift-Tab to the last.
 //!
 //! # Values
 //!
