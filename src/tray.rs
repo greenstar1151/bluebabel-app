@@ -30,9 +30,9 @@ use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, 
 use windows_sys::Win32::System::Threading::CreateMutexW;
 use windows_sys::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
 use windows_sys::Win32::UI::Shell::{
-    NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NIM_SETVERSION,
-    NIN_SELECT, NINF_KEY, NOTIFYICON_VERSION_4, NOTIFYICONDATAW, NOTIFYICONIDENTIFIER,
-    Shell_NotifyIconGetRect, Shell_NotifyIconW,
+    NIF_GUID, NIF_ICON, NIF_MESSAGE, NIF_SHOWTIP, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY,
+    NIM_SETVERSION, NIN_SELECT, NINF_KEY, NOTIFYICON_VERSION_4, NOTIFYICONDATAW,
+    NOTIFYICONIDENTIFIER, Shell_NotifyIconGetRect, Shell_NotifyIconW,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     AllowSetForegroundWindow, AppendMenuW, CreateIcon, CreatePopupMenu, CreateWindowExW,
@@ -43,6 +43,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     SetWindowLongPtrW, SetWindowPos, TPM_NONOTIFY, TPM_RETURNCMD, TPM_RIGHTBUTTON, TrackPopupMenu,
     WM_APP, WM_CONTEXTMENU, WM_NULL, WM_SETTINGCHANGE, WNDCLASSW, WS_POPUP,
 };
+use windows_sys::core::GUID;
 
 use crate::icons;
 use crate::shell::{ItemEvent, Placement};
@@ -53,6 +54,10 @@ const CLASS_NAME: &str = "BlueBabelNotificationArea";
 /// Held by the one running instance of the app in a user's session.
 const INSTANCE_NAME: &str = "Local\\BlueBabelInstance";
 const ICON_ID: u32 = 1;
+/// Names the icon across versions of the app. Windows remembers whether the user shows
+/// or hides an icon, and it recognizes one without a GUID by the path of the executable,
+/// which holds the version when the app is installed as a package.
+const ICON_GUID: GUID = GUID::from_u128(0x3503_6e95_c53d_439d_b452_56bb_38a5_fc51);
 /// What happened to the icon.
 const WM_ICON: u32 = WM_APP + 1;
 /// Another launch of the app asks for the window.
@@ -87,6 +92,8 @@ struct State {
     exit_label: Vec<u16>,
     /// The message the taskbar broadcasts when it starts again and has lost its icons.
     taskbar_created: u32,
+    /// Whether the taskbar knows the icon by its GUID.
+    named: Cell<bool>,
 }
 
 impl Drop for State {
@@ -101,6 +108,7 @@ impl Drop for State {
 
 pub(crate) struct Item {
     window: HWND,
+    state: Rc<State>,
 }
 
 impl Item {
@@ -122,6 +130,7 @@ impl Item {
             exit_label: wide("Exit"),
             // SAFETY: the name is a string that ends in zero.
             taskbar_created: unsafe { RegisterWindowMessageW(wide("TaskbarCreated").as_ptr()) },
+            named: Cell::new(false),
         });
         let class_name = wide(CLASS_NAME);
         // SAFETY: the class and the strings it points to outlive the calls that read
@@ -161,7 +170,7 @@ impl Item {
                 add_icon(window, &state);
             }
         }
-        Self { window }
+        Self { window, state }
     }
 
     /// Where a popover of the given size opens: beside the icon, inside the area the
@@ -171,8 +180,11 @@ impl Item {
             cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
             hWnd: self.window,
             uID: ICON_ID,
-            // SAFETY: the identifier is plain data, for which all zeroes is a valid value.
-            guidItem: unsafe { zeroed() },
+            guidItem: if self.state.named.get() {
+                ICON_GUID
+            } else {
+                GUID::from_u128(0)
+            },
         };
         // SAFETY: every structure is live, writable and carries its own size.
         unsafe {
@@ -232,7 +244,7 @@ impl Drop for Item {
         // SAFETY: the window came from `new`, and its share of the state is taken back
         // once. A call of the procedure that is still running holds a share of its own.
         unsafe {
-            Shell_NotifyIconW(NIM_DELETE, &icon_data(self.window));
+            Shell_NotifyIconW(NIM_DELETE, &icon_data(self.window, self.state.named.get()));
             let state = SetWindowLongPtrW(self.window, GWLP_USERDATA, 0) as *const State;
             DestroyWindow(self.window);
             if !state.is_null() {
@@ -242,35 +254,47 @@ impl Drop for Item {
     }
 }
 
-/// The data that names the icon to the notification area.
-fn icon_data(window: HWND) -> NOTIFYICONDATAW {
+/// The data that names the icon to the notification area, by its GUID or by its window.
+fn icon_data(window: HWND, named: bool) -> NOTIFYICONDATAW {
     // SAFETY: the structure is plain data, for which all zeroes is a valid value.
     let mut data: NOTIFYICONDATAW = unsafe { zeroed() };
     data.cbSize = size_of::<NOTIFYICONDATAW>() as u32;
     data.hWnd = window;
     data.uID = ICON_ID;
+    if named {
+        data.uFlags = NIF_GUID;
+        data.guidItem = ICON_GUID;
+    }
     data
 }
 
 /// Shows the icon. It fails without harm while the taskbar is not running, and the
-/// taskbar says when it is.
+/// taskbar says when it is. Windows ties a GUID to the path of the executable that used
+/// it and can refuse it to a copy of the app elsewhere, which then shows its icon
+/// without one.
 ///
 /// # Safety
 ///
 /// `window` is the live window of `state`.
 unsafe fn add_icon(window: HWND, state: &State) {
-    let mut data = icon_data(window);
-    data.uFlags = NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
-    data.uCallbackMessage = WM_ICON;
-    data.hIcon = state.icon.get();
-    data.szTip = state.tip;
-    // SAFETY: the data is live and carries its own size.
-    unsafe {
-        Shell_NotifyIconW(NIM_ADD, &data);
-        // The version in which a click arrives as one event and the menu request
-        // carries where it was made.
-        data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
-        Shell_NotifyIconW(NIM_SETVERSION, &data);
+    for named in [true, false] {
+        let mut data = icon_data(window, named);
+        data.uFlags |= NIF_MESSAGE | NIF_ICON | NIF_TIP | NIF_SHOWTIP;
+        data.uCallbackMessage = WM_ICON;
+        data.hIcon = state.icon.get();
+        data.szTip = state.tip;
+        // SAFETY: the data is live and carries its own size.
+        unsafe {
+            if Shell_NotifyIconW(NIM_ADD, &data) == 0 {
+                continue;
+            }
+            state.named.set(named);
+            // The version in which a click arrives as one event and the menu request
+            // carries where it was made.
+            data.Anonymous.uVersion = NOTIFYICON_VERSION_4;
+            Shell_NotifyIconW(NIM_SETVERSION, &data);
+        }
+        return;
     }
 }
 
@@ -382,8 +406,8 @@ impl State {
         }
         let previous = self.icon.replace(icon);
         self.light.set(light);
-        let mut data = icon_data(window);
-        data.uFlags = NIF_ICON;
+        let mut data = icon_data(window, self.named.get());
+        data.uFlags |= NIF_ICON;
         data.hIcon = icon;
         // SAFETY: the data is live, and the previous icon is no longer shown.
         unsafe {
