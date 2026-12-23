@@ -8,6 +8,7 @@ import tempfile
 from release_build import EXECUTABLE, ROOT, TARGET, build_executable
 
 
+PACKAGING = ROOT / "packaging" / "macos"
 BUNDLE_ID = "dev.bluebabel.app"
 
 
@@ -49,9 +50,13 @@ def build_bundle():
     staged = staging / bundle.name
     previous = staging / "previous.app"
     try:
-        binaries = staged / "Contents" / "MacOS"
+        contents = staged / "Contents"
+        binaries = contents / "MacOS"
+        resources = contents / "Resources"
         binaries.mkdir(parents=True)
-        shutil.copyfile(ROOT / "packaging" / "macos" / "Info.plist", binaries.parent / "Info.plist")
+        resources.mkdir()
+        shutil.copyfile(PACKAGING / "Info.plist", contents / "Info.plist")
+        shutil.copyfile(PACKAGING / "BlueBabel.icns", resources / "BlueBabel.icns")
         shutil.copy2(executable, binaries / EXECUTABLE)
         subprocess.run(["codesign", "--force", "--sign", "-", staged], check=True)
         subprocess.run(["codesign", "--verify", "--strict", staged], check=True)

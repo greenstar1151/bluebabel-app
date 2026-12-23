@@ -8,6 +8,8 @@
     <string>BlueBabel</string>
     <key>CFBundleExecutable</key>
     <string>bluebabel-app</string>
+    <key>CFBundleIconFile</key>
+    <string>BlueBabel</string>
     <key>CFBundleIdentifier</key>
     <string>dev.bluebabel.app</string>
     <key>CFBundleInfoDictionaryVersion</key>
