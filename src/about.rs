@@ -354,6 +354,9 @@ impl AboutView {
                         )
                     }),
             );
+        // Keeps the outline around the texts away from the window's rounded corners.
+        let edge = theme.space(Space::Small);
+        let padding = theme.space(Space::ExtraLarge) - edge;
         // Only the texts scroll, so that they do not pass under the window's buttons.
         div()
             .size_full()
@@ -367,9 +370,11 @@ impl AboutView {
                     .keyboard_scroll("License text")
                     .flex_1()
                     .min_h_0()
-                    .px(theme.space(Space::ExtraLarge))
-                    .pb(theme.space(Space::ExtraLarge))
-                    .scrollbar_inset_bottom(theme.space(Space::Small))
+                    .mx(edge)
+                    .mb(edge)
+                    .px(padding)
+                    .pb(padding)
+                    .scrollbar_inset_bottom(edge)
                     .child(texts),
             )
             .into_any_element()
