@@ -61,6 +61,10 @@ jobs:
       - name: Build release executable
         run: cargo build --workspace --release --locked
 
+      - name: Build the Windows package
+        if: runner.os == 'Windows'
+        run: python scripts/package-windows.py
+
   manifest:
     runs-on: ubuntu-26.04
     steps:

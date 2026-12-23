@@ -1,49 +1,14 @@
 from pathlib import Path
-import json
 import plistlib
 import shutil
 import subprocess
 import sys
 import tempfile
 
+from release_build import EXECUTABLE, ROOT, TARGET, build_executable
 
-ROOT = Path(__file__).resolve().parents[1]
-TARGET = ROOT / "target"
-EXECUTABLE = "bluebabel-app"
+
 BUNDLE_ID = "dev.bluebabel.app"
-
-
-def build_executable():
-    command = [
-        "cargo", "build", "--locked", "--release", "--bin", EXECUTABLE,
-        "--message-format=json-render-diagnostics",
-    ]
-    executable = None
-    with subprocess.Popen(command, cwd=ROOT, text=True, stdout=subprocess.PIPE) as cargo:
-        for line in cargo.stdout:
-            try:
-                message = json.loads(line)
-            except json.JSONDecodeError:
-                sys.stderr.write(line)
-                continue
-            if message["reason"] == "compiler-message":
-                sys.stderr.write(message["message"].get("rendered") or "")
-            if (
-                message["reason"] == "compiler-artifact"
-                and message["target"]["name"] == EXECUTABLE
-                and "bin" in message["target"]["kind"]
-                and message["executable"]
-            ):
-                executable = ROOT / message["executable"]
-        if cargo.wait():
-            raise subprocess.CalledProcessError(cargo.returncode, command)
-
-    if executable is None:
-        raise ValueError(f"Cargo did not report the {EXECUTABLE} executable")
-    description = subprocess.check_output(["file", "-b", executable], text=True)
-    if "Mach-O" not in description:
-        raise ValueError(f"Cargo built a non-macOS executable at {executable}")
-    return executable
 
 
 def bundle_identifier(bundle):
@@ -75,6 +40,9 @@ def build_bundle():
         raise ValueError("The macOS app bundle must be built on macOS")
 
     executable = build_executable()
+    description = subprocess.check_output(["file", "-b", executable], text=True)
+    if "Mach-O" not in description:
+        raise ValueError(f"Cargo built a non-macOS executable at {executable}")
     bundle = TARGET / "BlueBabel.app"
     TARGET.mkdir(exist_ok=True)
     staging = Path(tempfile.mkdtemp(prefix=".bluebabel-bundle-", dir=TARGET))
