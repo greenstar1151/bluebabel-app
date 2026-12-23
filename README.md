@@ -29,7 +29,7 @@ On Windows the same command starts the app with your paired devices instead. See
 
 ### Add the preview to the app menu on Linux
 
-`packaging/linux/share` holds a desktop entry and the app’s icon in several sizes, laid out like `~/.local/share`. Installing them adds BlueBabel to the app menu and gives its window the app’s icon in the dock and the window switcher. On Wayland, desktops such as GNOME find a window’s icon only through an installed desktop entry, so without this step the window has a generic icon.
+`packaging/linux/share` holds a desktop entry and the app’s icon in several sizes, laid out like `~/.local/share`. Installing them adds BlueBabel to the app menu and gives its window the app’s icon in the dock and the window switcher. On Wayland and X11, GNOME takes a window’s icon only from an installed desktop entry, so without this step the window has a generic icon.
 
 Build the release executable and install the files from the repository.
 

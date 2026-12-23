@@ -84,8 +84,8 @@ impl Icon {
     }
 }
 
-/// The app's icon for a window on X11. A desktop shows it when the app has no desktop entry
-/// to take an icon from.
+/// The app's icon for a window on X11, for desktops that take the icon from the window.
+/// GNOME takes it from the desktop entry alone.
 #[cfg(target_os = "linux")]
 pub(crate) fn window_icon() -> Option<Arc<image::RgbaImage>> {
     let png =

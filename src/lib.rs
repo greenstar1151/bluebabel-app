@@ -752,7 +752,7 @@ fn open_device_window(
         ))),
         window_min_size: Some(min_size),
         titlebar: Some(titlebar),
-        // Wayland finds the window's icon by this ID, in the desktop entry of the same name.
+        // A Linux desktop finds the window's desktop entry, and the icon in it, by this ID.
         app_id: Some(APP_ID.into()),
         #[cfg(target_os = "linux")]
         icon: icons::window_icon(),
