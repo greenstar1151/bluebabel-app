@@ -27,6 +27,27 @@ cargo run --locked
 
 On Windows the same command starts the app with your paired devices instead. See [Connect a headset on Windows](#connect-a-headset-on-windows).
 
+### Add the preview to the app menu on Linux
+
+`packaging/linux/share` holds a desktop entry and the app’s icon in several sizes, laid out like `~/.local/share`. Installing them adds BlueBabel to the app menu and gives its window the app’s icon in the dock and the window switcher. On Wayland, desktops such as GNOME find a window’s icon only through an installed desktop entry, so without this step the window has a generic icon.
+
+Build the release executable and install the files from the repository.
+
+```sh
+cargo build --release --locked
+install -D target/release/bluebabel-app ~/.local/bin/bluebabel-app
+cp -r packaging/linux/share ~/.local/
+```
+
+The desktop entry starts `bluebabel-app` from `PATH`, so `~/.local/bin` must be in the session’s `PATH`. On Ubuntu, the session includes it from the next login once the directory exists.
+
+To remove the installed files:
+
+```sh
+rm ~/.local/bin/bluebabel-app ~/.local/share/applications/dev.bluebabel.app.desktop
+find ~/.local/share/icons/hicolor -name 'dev.bluebabel.app.*' -delete
+```
+
 ## Connect a headset on macOS
 
 Pair your headset in System Settings, then build and open the app bundle. The build uses Python 3 from the Xcode Command Line Tools and signs the bundle for local use.

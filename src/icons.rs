@@ -1,4 +1,6 @@
 use std::borrow::Cow;
+#[cfg(target_os = "linux")]
+use std::sync::Arc;
 
 use bluebabel_ui::Tooltip;
 use gpui_kit::*;
@@ -80,6 +82,16 @@ impl Icon {
             .size(px(px_size))
             .text_color(color)
     }
+}
+
+/// The app's icon for a window on X11. A desktop shows it when the app has no desktop entry
+/// to take an icon from.
+#[cfg(target_os = "linux")]
+pub(crate) fn window_icon() -> Option<Arc<image::RgbaImage>> {
+    let png =
+        include_bytes!("../packaging/linux/share/icons/hicolor/128x128/apps/dev.bluebabel.app.png");
+    let icon = image::load_from_memory_with_format(png, image::ImageFormat::Png).ok()?;
+    Some(Arc::new(icon.into_rgba8()))
 }
 
 /// Embedded SVG asset source for [`Icon`].
@@ -281,5 +293,12 @@ mod tests {
             let text = std::str::from_utf8(&bytes).unwrap();
             assert!(text.starts_with("<svg ") && text.ends_with("</svg>"));
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn the_window_icon_decodes() {
+        let icon = super::window_icon().expect("the embedded image is a PNG");
+        assert_eq!(icon.dimensions(), (128, 128));
     }
 }

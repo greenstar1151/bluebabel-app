@@ -55,6 +55,10 @@ windows-sys = { version = "0.61", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 
+[target.'cfg(target_os = "linux")'.dependencies]
+# The version GPUI resolves. A window's icon on X11 has its image type.
+image = { version = "0.25", default-features = false, features = ["png"] }
+
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
 # The versions GPUI's macOS backend resolves, so the menu bar item and GPUI's windows

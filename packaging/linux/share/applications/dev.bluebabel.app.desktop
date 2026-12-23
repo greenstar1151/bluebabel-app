@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=BlueBabel
+Exec=bluebabel-app
+Icon=dev.bluebabel.app
+Categories=AudioVideo;Audio;
+StartupWMClass=dev.bluebabel.app
