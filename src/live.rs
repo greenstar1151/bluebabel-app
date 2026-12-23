@@ -32,8 +32,17 @@ pub enum ConnectionOutcome {
     Closed(CloseReason),
     /// The engine ended the session and gave this reason.
     Ended(EndReason),
+    /// A completed service query matched no profile.
+    NoMatch,
     Failed(String),
     TimedOut,
+}
+
+impl ConnectionOutcome {
+    /// Whether no plugin can operate the device, so that another attempt ends the same.
+    pub fn is_unsupported(&self) -> bool {
+        matches!(self, Self::NoMatch | Self::Ended(EndReason::Unsupported))
+    }
 }
 
 impl fmt::Display for ConnectionOutcome {
@@ -46,7 +55,9 @@ impl fmt::Display for ConnectionOutcome {
             Self::Closed(CloseReason::IoError) => f.write_str("Connection lost"),
             Self::Closed(CloseReason::ReadyTimeout) => f.write_str("Connection timed out"),
             Self::Ended(EndReason::Unresponsive) => f.write_str("This device didn’t respond"),
-            Self::Ended(EndReason::Unsupported) => f.write_str("This device isn’t supported yet"),
+            Self::NoMatch | Self::Ended(EndReason::Unsupported) => {
+                f.write_str("This device isn’t supported yet")
+            }
             Self::Failed(message) => f.write_str(message),
             Self::TimedOut => f.write_str("Connection timed out"),
         }
@@ -187,6 +198,15 @@ impl Live {
         let is_live_current =
             self.active_address() == Some(address) && self.current_snapshot().is_some();
         !is_live_current && self.stale_snapshots.contains_key(address)
+    }
+
+    /// A session with `device` that ended with `outcome`.
+    #[cfg(test)]
+    pub(crate) fn ended(device: PairedDevice, outcome: ConnectionOutcome) -> Self {
+        let mut live = Self::new(Registry::new(&[]));
+        live.device = Some(device);
+        live.connection_outcome = Some(outcome);
+        live
     }
 
     pub fn connection_outcome_for(&self, address: &str) -> Option<&ConnectionOutcome> {
@@ -508,7 +528,7 @@ impl Live {
                 ConnectionOutcome::Closed(reason) => *reason,
                 ConnectionOutcome::Ended(_) => CloseReason::EngineEnd,
                 ConnectionOutcome::Failed(_) => CloseReason::IoError,
-                ConnectionOutcome::TimedOut => CloseReason::HostStop,
+                ConnectionOutcome::NoMatch | ConnectionOutcome::TimedOut => CloseReason::HostStop,
             };
             session.close(session.generation(), reason);
             drop(channel);
@@ -591,9 +611,7 @@ fn select_profile<'a>(
 fn matched_profile(selection: Selection<'_>) -> Result<MatchedPlugin<'_>, ConnectionOutcome> {
     match selection {
         Selection::Matched(profile) => Ok(profile),
-        Selection::NoMatch => Err(ConnectionOutcome::Failed(
-            "This device isn’t supported yet".into(),
-        )),
+        Selection::NoMatch => Err(ConnectionOutcome::NoMatch),
         Selection::Ambiguous => Err(ConnectionOutcome::Failed(
             "Couldn’t identify this device".into(),
         )),
@@ -641,10 +659,13 @@ pnp = { source = "usb", vendor = 0x1234, product = 0x5678 }
         discovery.services.push((SERVICE, 8));
         assert!(select_channel(&registry, &discovery).is_err());
         discovery.services.pop();
-        discovery.pnp = Some((0x0001, 0x1234, 0x5678));
-        assert!(select_channel(&registry, &discovery).is_err());
-        discovery.pnp = None;
-        assert!(select_channel(&registry, &discovery).is_err());
+        for pnp in [Some((0x0001, 0x1234, 0x5678)), None] {
+            discovery.pnp = pnp;
+            assert_eq!(
+                select_channel(&registry, &discovery).unwrap_err(),
+                ConnectionOutcome::NoMatch
+            );
+        }
     }
 
     #[test]
@@ -696,18 +717,22 @@ service_uuid = "234d4b93-033e-4d3c-a8d9-cfc629f688e1"
             (
                 ConnectionOutcome::Ended(EndReason::Unresponsive),
                 "This device didn’t respond",
+                false,
             ),
             (
                 ConnectionOutcome::Ended(EndReason::Unsupported),
                 "This device isn’t supported yet",
+                true,
             ),
             (
                 ConnectionOutcome::Closed(CloseReason::ReadyTimeout),
                 "Connection timed out",
+                false,
             ),
         ];
-        for (outcome, text) in described {
+        for (outcome, text, unsupported) in described {
             assert_eq!(outcome.to_string(), text);
+            assert_eq!(outcome.is_unsupported(), unsupported);
         }
     }
 

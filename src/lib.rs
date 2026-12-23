@@ -173,7 +173,8 @@ impl DeviceView {
         )
     }
 
-    /// A meter for each battery the device reports, or a placeholder until one arrives.
+    /// A meter for each battery the device reports, a placeholder until one arrives, or a
+    /// line in their place for a device that reports none.
     fn render_battery_meters(
         &self,
         device: &DeviceSnapshot,
@@ -182,7 +183,12 @@ impl DeviceView {
     ) -> AnyElement {
         let theme = *cx.theme();
         let readings = &device.battery.readings;
-        if readings.is_empty() {
+        if device.battery.availability == Availability::Unsupported {
+            Text::body("Not reported by this device")
+                .id("battery-unavailable")
+                .muted()
+                .into_any_element()
+        } else if readings.is_empty() {
             div()
                 .flex()
                 .flex_col()
@@ -356,8 +362,7 @@ impl DeviceView {
             });
             group.into_any_element()
         } else {
-            let label = device.noise_mode_label().unwrap_or("Not reported");
-            Text::body(label.to_owned())
+            Text::body(noise_placeholder(device).to_owned())
                 .id("noise-mode")
                 .muted()
                 .into_any_element()
@@ -550,6 +555,14 @@ struct NoiseParts {
     control: AnyElement,
     /// What limits the modes that can be chosen.
     note: Option<&'static str>,
+}
+
+/// What stands in for the noise control while there are no options to show.
+fn noise_placeholder(device: &DeviceSnapshot) -> &str {
+    match device.noise.availability {
+        Availability::Unsupported => "Not available on this device",
+        _ => device.noise_mode_label().unwrap_or("Not reported"),
+    }
 }
 
 /// What to show beside a component's battery. Worn is the expected state and gets no note.

@@ -577,7 +577,10 @@ impl DeviceView {
             error: live
                 .connection_outcome_for(address)
                 .filter(|outcome| is_error_outcome(outcome))
-                .map(ToString::to_string),
+                .map(|outcome| Failure {
+                    message: outcome.to_string(),
+                    unsupported: outcome.is_unsupported(),
+                }),
             device,
         })
     }
@@ -636,26 +639,33 @@ impl DeviceView {
                     .child(Text::body(phase_text).muted()),
             );
         } else {
-            column = column.child(
-                Surface::new()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(Space::ExtraSmall))
-                    .children(self.render_connect_prompt(&selected.device)),
-            );
+            let prompt = self.render_connect_prompt(&selected);
+            if !prompt.is_empty() {
+                column = column.child(
+                    Surface::new()
+                        .flex()
+                        .flex_col()
+                        .gap(theme.space(Space::ExtraSmall))
+                        .children(prompt),
+                );
+            }
         }
 
         column.into_any_element()
     }
 
-    /// What connecting to a device that has shown nothing yet would bring.
-    pub(super) fn render_connect_prompt(&self, device: &PairedDevice) -> Vec<Text> {
-        let mut lines = vec![
-            Text::body("Connect to view battery and noise control.")
-                .muted()
-                .wrap(),
-        ];
-        if !device.is_audio_device() {
+    /// What connecting to a device that has shown nothing yet would bring. A device the
+    /// app does not support gets no such promise.
+    pub(super) fn render_connect_prompt(&self, selected: &Selected) -> Vec<Text> {
+        let mut lines = Vec::new();
+        if !selected.is_unsupported() {
+            lines.push(
+                Text::body("Connect to view battery and noise control.")
+                    .muted()
+                    .wrap(),
+            );
+        }
+        if !selected.device.is_audio_device() {
             lines.push(Text::label("Not listed as an audio device.").muted().wrap());
         }
         lines
@@ -744,7 +754,7 @@ impl DeviceView {
             Phase::Idle => {
                 let button_label = if other_connected {
                     "Switch & Connect"
-                } else if selected.error.is_some() {
+                } else if selected.error.is_some() && !selected.is_unsupported() {
                     "Retry"
                 } else {
                     "Connect"
@@ -776,7 +786,8 @@ impl DeviceView {
             status_row.into_any_element()
         };
 
-        let error_callout = selected.error.clone().map(|message| {
+        let error = selected.error.as_ref();
+        let error_callout = error.map(|failure| {
             Surface::raised()
                 .flex()
                 .items_center()
@@ -784,7 +795,7 @@ impl DeviceView {
                 .child(Icon::Alert.render(16., palette.error))
                 .child(
                     div().flex_1().min_w_0().child(
-                        Text::body(message)
+                        Text::body(failure.message.clone())
                             .id("connection-outcome")
                             .color(palette.error)
                             .wrap(),
@@ -1000,7 +1011,13 @@ pub(super) struct Selected {
     /// Another device holds the session.
     pub(super) other_connected: bool,
     /// Why the last connection to the device ended, when it ended in a failure.
-    pub(super) error: Option<String>,
+    pub(super) error: Option<Failure>,
+}
+
+/// A connection that failed, in the user's words.
+pub(super) struct Failure {
+    pub(super) message: String,
+    unsupported: bool,
 }
 
 impl Selected {
@@ -1009,6 +1026,12 @@ impl Selected {
             self.phase,
             Phase::Discovering | Phase::Opening | Phase::Initializing
         )
+    }
+
+    fn is_unsupported(&self) -> bool {
+        self.error
+            .as_ref()
+            .is_some_and(|failure| failure.unsupported)
     }
 }
 
@@ -1032,15 +1055,11 @@ fn phase_detail_label(phase: Phase) -> &'static str {
     }
 }
 
+/// Every outcome is an error except a connection that was closed as it should be.
 fn is_error_outcome(outcome: &ConnectionOutcome) -> bool {
-    matches!(
+    !matches!(
         outcome,
-        ConnectionOutcome::Failed(_)
-            | ConnectionOutcome::TimedOut
-            | ConnectionOutcome::Ended(_)
-            | ConnectionOutcome::Closed(
-                CloseReason::EngineEnd | CloseReason::IoError | CloseReason::ReadyTimeout
-            )
+        ConnectionOutcome::Closed(CloseReason::HostStop | CloseReason::Disconnected)
     )
 }
 

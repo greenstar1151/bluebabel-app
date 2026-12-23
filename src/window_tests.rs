@@ -165,6 +165,101 @@ fn preview_window_renders_battery_and_noise_control_group(cx: &mut TestAppContex
 }
 
 #[gpui_kit::test]
+fn a_feature_the_device_lacks_is_not_shown_as_one_that_is_still_awaited(cx: &mut TestAppContext) {
+    use bluebabel_device_contract::{Availability, Battery, Noise};
+
+    use super::{DeviceSnapshot, noise_placeholder};
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        bluebabel_ui::init(cx.window_appearance(), cx);
+    });
+    for (availability, awaits_battery, noise) in [
+        (Availability::Unknown, true, "Not reported"),
+        (Availability::Available, true, "Not reported"),
+        (
+            Availability::Unsupported,
+            false,
+            "Not available on this device",
+        ),
+    ] {
+        let snapshot = DeviceSnapshot {
+            battery: Battery {
+                availability,
+                ..Default::default()
+            },
+            noise: Noise {
+                availability,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(noise_placeholder(&snapshot), noise);
+        let (handle, _) = open_window(WindowOptions::default(), cx, |window, cx| {
+            cx.new(|cx| DeviceView::new(Some(snapshot), None, window, cx))
+        });
+        cx.update_window(handle, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let empty_meter = gpui_base::test_support::snapshots(window)
+                .iter()
+                .any(|node| node.label() == Some("Battery"));
+            assert_eq!(empty_meter, awaits_battery);
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
+fn a_device_no_plugin_supports_is_not_offered_a_retry(cx: &mut TestAppContext) {
+    use bluebabel_device_contract::{CloseReason, EndReason};
+
+    use super::live::ConnectionOutcome;
+
+    cx.update(|cx| {
+        gpui_kit::init(cx);
+        bluebabel_ui::init(cx.window_appearance(), cx);
+    });
+    let headset = PairedDevice {
+        name: "Headset".into(),
+        address: "AA".into(),
+        class_of_device: Some(0x240418),
+    };
+    for (outcome, action) in [
+        (
+            ConnectionOutcome::Closed(CloseReason::HostStop),
+            "Connect Headset",
+        ),
+        (ConnectionOutcome::TimedOut, "Retry Headset"),
+        (
+            ConnectionOutcome::Ended(EndReason::Unresponsive),
+            "Retry Headset",
+        ),
+        (ConnectionOutcome::NoMatch, "Connect Headset"),
+        (
+            ConnectionOutcome::Ended(EndReason::Unsupported),
+            "Connect Headset",
+        ),
+    ] {
+        let message = (outcome != ConnectionOutcome::Closed(CloseReason::HostStop))
+            .then(|| outcome.to_string());
+        let live = Live::ended(headset.clone(), outcome);
+        let (handle, view) = open_window(WindowOptions::default(), cx, |window, cx| {
+            let devices = cx.new(|_| Devices::new(live, BluetoothAuthorization::Allowed));
+            cx.new(|cx| DeviceView::new(None, Some(devices), window, cx))
+        });
+        set_paired(&view, vec![headset.clone()], cx);
+        let error = view.read_with(cx, |view, cx| view.selected(cx).unwrap().error);
+        assert_eq!(error.map(|failure| failure.message), message);
+        cx.update_window(handle, |_, window, cx| {
+            window.draw(cx).clear(cx);
+            let connect = find(window, &[], &"connect-selected-device".into()).unwrap();
+            assert_eq!(connect.label(), Some(action));
+        })
+        .unwrap();
+    }
+}
+
+#[gpui_kit::test]
 fn a_battery_readout_says_where_its_component_is_unless_it_is_worn(cx: &mut TestAppContext) {
     use bluebabel_device_contract::{
         Availability, Battery, BatteryReading, Component, Placement, PlacementReading,
