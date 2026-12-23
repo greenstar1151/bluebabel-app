@@ -76,7 +76,18 @@ Add-AppxPackage target\BlueBabel.msix
 
 Quit BlueBabel before installing an update. Because the package takes its version from `Cargo.toml`, Windows refuses a rebuilt package with the same version; remove the installed one first with `Get-AppxPackage dev.bluebabel.app | Remove-AppxPackage`. Uninstall BlueBabel from Settings like any other app.
 
-Trusting a certificate affects the whole computer. When you no longer need it, withdraw that trust in an elevated PowerShell with `Remove-Item Cert:\LocalMachine\TrustedPeople\<thumbprint>`, and delete the certificate and its private key in a normal PowerShell with `Remove-Item Cert:\CurrentUser\My\<thumbprint> -DeleteKey`.
+Trusting a certificate affects the whole computer. When you no longer need it, withdraw that trust in an elevated PowerShell.
+
+```powershell
+Remove-Item Cert:\LocalMachine\TrustedPeople\<thumbprint>
+```
+
+In a normal PowerShell, delete the certificate, its private key, and the public copy `New-SelfSignedCertificate` puts in `Cert:\CurrentUser\CA`.
+
+```powershell
+Remove-Item Cert:\CurrentUser\My\<thumbprint> -DeleteKey
+Remove-Item Cert:\CurrentUser\CA\<thumbprint>
+```
 
 ## Use a headset
 
