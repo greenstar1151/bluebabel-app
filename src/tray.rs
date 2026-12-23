@@ -45,6 +45,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 };
 use windows_sys::core::GUID;
 
+use crate::failure;
 use crate::icons;
 use crate::shell::{ItemEvent, Placement};
 
@@ -75,7 +76,7 @@ const MARGIN: f32 = 12.;
 const INSTANCE_TRIES: u32 = 40;
 const INSTANCE_WAIT: Duration = Duration::from_millis(50);
 
-fn wide(text: &str) -> Vec<u16> {
+pub(crate) fn wide(text: &str) -> Vec<u16> {
     text.encode_utf16().chain([0]).collect()
 }
 
@@ -652,7 +653,8 @@ pub(crate) fn grow_popover_up(window: &Window, height: i32, cx: &mut App) {
 }
 
 /// Makes this process the one instance of the app in the user's session. When another
-/// instance is running, asks it to show its window and returns `false`.
+/// instance is running, asks it to show its window, or shows the dialog it failed with,
+/// and returns `false`.
 pub(crate) fn claim_instance() -> bool {
     let (name, class_name) = (wide(INSTANCE_NAME), wide(CLASS_NAME));
     // An instance that is starting holds the claim before it has the window that takes
@@ -669,6 +671,9 @@ pub(crate) fn claim_instance() -> bool {
                 return true;
             }
             CloseHandle(mutex);
+            if failure::show_again() {
+                return false;
+            }
             let window = FindWindowW(class_name.as_ptr(), ptr::null());
             if !window.is_null() {
                 // Only the process the user just started may bring a window to the

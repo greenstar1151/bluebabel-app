@@ -222,9 +222,15 @@ fn open_popover(cx: &mut App) {
             if !cx.has_global::<Shell>() {
                 return;
             }
-            let Ok((popover, _)) = opened else {
-                cx.global_mut::<Shell>().popover = ShellWindow::Closed;
-                return;
+            let (popover, _) = match opened {
+                Ok(opened) => opened,
+                Err(error) => {
+                    let _ = writeln!(io::stderr(), "cannot open the popover: {error:#}");
+                    #[cfg(target_os = "windows")]
+                    crate::failure::report_window(format_args!("{error:#}"));
+                    cx.global_mut::<Shell>().popover = ShellWindow::Closed;
+                    return;
+                }
             };
             let shell = cx.global_mut::<Shell>();
             shell.popover = ShellWindow::Open(popover);
@@ -329,6 +335,8 @@ fn open_window(cx: &mut App) {
                 Err(error) => {
                     // The item stays, and the window can be asked for again.
                     let _ = writeln!(io::stderr(), "cannot open the window: {error:#}");
+                    #[cfg(target_os = "windows")]
+                    crate::failure::report_window(format_args!("{error:#}"));
                     cx.global_mut::<Shell>().window = ShellWindow::Closed;
                     #[cfg(target_os = "macos")]
                     cx.set_activation_policy(ActivationPolicy::Accessory);

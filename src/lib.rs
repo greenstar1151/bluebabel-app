@@ -1,5 +1,7 @@
 #[cfg(bluetooth)]
 mod devices;
+#[cfg(target_os = "windows")]
+pub mod failure;
 mod icons;
 #[cfg(bluetooth)]
 mod live;
