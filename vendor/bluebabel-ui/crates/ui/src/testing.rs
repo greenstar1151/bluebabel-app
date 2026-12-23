@@ -6,8 +6,8 @@ use std::{cell::Cell, rc::Rc, time::Duration};
 
 use gpui::{
     AppContext as _, Bounds, ElementId, Entity, FocusHandle, IntoElement, KeyDownEvent, KeyUpEvent,
-    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseMoveEvent, MouseUpEvent, Pixels, Point,
-    Render, Styled as _, TestAppContext, VisualTestContext, canvas,
+    Keystroke, Modifiers, MouseButton, MouseDownEvent, MouseExitEvent, MouseMoveEvent,
+    MouseUpEvent, Pixels, Point, Render, Styled as _, TestAppContext, VisualTestContext, canvas,
 };
 
 use gpui_base::test_support::ElementSnapshot;
@@ -247,6 +247,12 @@ impl<'a, V: Render + 'static> Stage<'a, V> {
 
     /// Presses and releases a key, named as in a keymap, and draws.
     pub(crate) fn key(&mut self, key: &str) {
+        self.key_without_drawing(key);
+        self.draw();
+    }
+
+    /// Presses and releases `key`. Only a frame that the window asks for is drawn.
+    pub(crate) fn key_without_drawing(&mut self, key: &str) {
         let keystroke =
             self.cx.update(|_, cx| Keystroke::parse_with_os(key, cx.platform_info().os).unwrap());
         self.cx.simulate_event(KeyDownEvent {
@@ -255,7 +261,7 @@ impl<'a, V: Render + 'static> Stage<'a, V> {
             prefer_character_input: false,
         });
         self.cx.simulate_event(KeyUpEvent { keystroke });
-        self.draw();
+        self.cx.run_until_parked();
     }
 
     /// Moves the pointer to `position` with no button held, and draws.
@@ -265,6 +271,12 @@ impl<'a, V: Render + 'static> Stage<'a, V> {
             pressed_button: None,
             modifiers: Modifiers::default(),
         });
+        self.draw();
+    }
+
+    /// Moves the pointer out of the window and draws.
+    pub(crate) fn leave(&mut self) {
+        self.cx.simulate_event(MouseExitEvent::default());
         self.draw();
     }
 
