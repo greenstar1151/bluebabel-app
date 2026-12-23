@@ -4,8 +4,8 @@ use std::io::{self, Write as _};
 use std::rc::Rc;
 
 use bluebabel_ui::{
-    ActiveTheme as _, Button, ButtonVariant, ControlSize, Radius, SearchEvent, SearchField,
-    SearchState, Space, Surface, Text, TextWeight, Theme, Tooltip, VirtualList,
+    ActiveTheme as _, Button, ButtonVariant, ControlSize, Radius, ScrollArea, SearchEvent,
+    SearchField, SearchState, Space, Surface, Text, TextWeight, Theme, Tooltip, VirtualList,
 };
 use gpui_kit::*;
 
@@ -14,13 +14,15 @@ use crate::CloseWindow;
 use crate::icons::{APP_ICON, Icon};
 use crate::licenses::Licenses;
 use crate::single_window::SingleWindow;
-use crate::{keyed_focus_handle, window_frame, window_options, window_pane, window_top_inset};
+use crate::{keyed_focus_handle, window_frame, window_options, window_top_inset};
 
 const SOURCE_CODE: &str = "https://github.com/greenstar1151/bluebabel-app";
 /// Where the window's key bindings apply.
 const KEY_CONTEXT: &str = "About";
 /// The widest a page's content gets. The lines of a license text fit in it.
 const CONTENT_WIDTH: f32 = 600.;
+/// The border that marks the row with the keyboard focus.
+const ROW_BORDER: Pixels = px(2.);
 
 gpui_kit::actions!(about, [Back]);
 
@@ -218,9 +220,14 @@ impl AboutView {
     fn render_components(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         let results = if self.matches.is_empty() {
-            Text::body("No matching components")
-                .muted()
-                .id("no-matches")
+            // Lines up with the text of a row, which starts after the list's own border.
+            div()
+                .px(px(1.) + ROW_BORDER + theme.space(Space::Small))
+                .child(
+                    Text::body("No matching components")
+                        .muted()
+                        .id("no-matches"),
+                )
                 .into_any_element()
         } else {
             self.render_component_list(cx)
@@ -234,7 +241,7 @@ impl AboutView {
             .gap(theme.space(Space::Medium))
             .child(self.render_page_heading("Open-source licenses".into(), cx))
             .child(SearchField::new(&self.search, "Search by name or license"))
-            .child(div().flex_1().min_h_0().child(results));
+            .child(div().relative().flex_1().min_h_0().child(results));
         div()
             .size_full()
             .px(theme.space(Space::ExtraLarge))
@@ -248,35 +255,40 @@ impl AboutView {
         let view = cx.entity().downgrade();
         let licenses = self.licenses.clone();
         let matches = self.matches.clone();
+        // The scrollbar takes every press on its strip, so the rows end before it. The list
+        // goes on under it, so that the wheel scrolls there too.
+        let strip = px(theme.tokens.scrollbar.track_width);
         let list = VirtualList::new(
             "components",
             "Open-source components",
             matches.len(),
             move |rows, window, cx| {
                 rows.map(|row| {
-                    render_component_row(&licenses, matches[row], view.clone(), window, cx)
+                    let row =
+                        render_component_row(&licenses, matches[row], view.clone(), window, cx);
+                    div().w_full().pr(strip).child(row).into_any_element()
                 })
                 .collect()
             },
         )
         .track_scroll(&self.list);
-        // The scrollbar takes every press on its strip, so it lies beside the rows, in the
-        // padding of the window.
-        let strip = px(theme.tokens.scrollbar.track_width);
         let scrollbar = gpui_base::Scrollbar::vertical(&self.list)
             .id("components-scrollbar")
             .mode(gpui_base::ScrollbarMode::Hover)
             .viewport_from_layout();
         div()
-            .relative()
-            .size_full()
+            .absolute()
+            .top_0()
+            .bottom_0()
+            .left_0()
+            .right(-strip)
             .child(list)
             .child(
                 div()
                     .absolute()
                     .top_0()
                     .bottom_0()
-                    .right(-strip)
+                    .right_0()
                     .w(strip)
                     .child(scrollbar),
             )
@@ -296,48 +308,69 @@ impl AboutView {
             None => component.name.clone(),
         };
         let url = component.url.clone();
-        window_pane("component-scroll", window, &theme)
-            .size_full()
+        let heading = div()
+            .w_full()
+            .max_w(px(CONTENT_WIDTH))
+            .mx_auto()
+            .flex()
+            .flex_col()
+            .gap(theme.space(Space::Medium))
+            .child(self.render_page_heading(heading, cx))
             .child(
                 div()
-                    .mx_auto()
-                    .max_w(px(CONTENT_WIDTH))
                     .flex()
-                    .flex_col()
+                    .items_center()
+                    .justify_between()
                     .gap(theme.space(Space::Medium))
-                    .child(self.render_page_heading(heading, cx))
                     .child(
-                        div()
-                            .flex()
-                            .items_center()
-                            .justify_between()
-                            .gap(theme.space(Space::Medium))
-                            .child(
-                                Text::body(component.license.clone())
-                                    .muted()
-                                    .wrap()
-                                    .id("component-license"),
-                            )
-                            .child(
-                                Button::new("open-component-source")
-                                    .label("Source")
-                                    .accessibility_label(format!(
-                                        "Source code for {}",
-                                        component.name
-                                    ))
-                                    .size(ControlSize::Compact)
-                                    .on_click(move |_, _, cx| cx.open_url(&url)),
-                            ),
+                        Text::body(component.license.clone())
+                            .muted()
+                            .wrap()
+                            .id("component-license"),
                     )
-                    .children(self.licenses.texts(component).enumerate().map(
-                        |(position, text)| {
-                            Surface::new().child(
-                                Text::label(text.clone())
-                                    .wrap()
-                                    .id(("license-text", position)),
-                            )
-                        },
-                    )),
+                    .child(
+                        Button::new("open-component-source")
+                            .label("Source")
+                            .accessibility_label(format!("Source code for {}", component.name))
+                            .size(ControlSize::Compact)
+                            .on_click(move |_, _, cx| cx.open_url(&url)),
+                    ),
+            );
+        let texts = div()
+            .max_w(px(CONTENT_WIDTH))
+            .mx_auto()
+            .flex()
+            .flex_col()
+            .gap(theme.space(Space::Medium))
+            .children(
+                self.licenses
+                    .texts(component)
+                    .enumerate()
+                    .map(|(position, text)| {
+                        Surface::new().child(
+                            Text::label(text.clone())
+                                .wrap()
+                                .id(("license-text", position)),
+                        )
+                    }),
+            );
+        // Only the texts scroll, so that they do not pass under the window's buttons.
+        div()
+            .size_full()
+            .flex()
+            .flex_col()
+            .gap(theme.space(Space::Medium))
+            .pt(window_top_inset(window, 40., Space::ExtraLarge, &theme))
+            .child(div().px(theme.space(Space::ExtraLarge)).child(heading))
+            .child(
+                ScrollArea::new("component-scroll")
+                    .keyboard_scroll("License text")
+                    .flex_1()
+                    .min_h_0()
+                    .px(theme.space(Space::ExtraLarge))
+                    .pb(theme.space(Space::ExtraLarge))
+                    .scrollbar_inset_bottom(theme.space(Space::Small))
+                    .child(texts),
             )
             .into_any_element()
     }
@@ -385,7 +418,7 @@ fn render_component_row(
         .h(px(theme.tokens.controls.min_target))
         .px(theme.space(Space::Small))
         .rounded(theme.radius(Radius::Small))
-        .border_2()
+        .border(ROW_BORDER)
         .border_color(if focus_visible {
             palette.accent
         } else {
@@ -439,8 +472,9 @@ impl Render for AboutView {
 mod tests {
     use gpui_base::test_support::find;
     use gpui_kit::{
-        AnyWindowHandle, AppContext as _, ElementId, KeyUpEvent, Keystroke, Modifiers,
-        PlatformInput, TestAppContext, VisualTestContext, WindowOptions, point, px,
+        AnyWindowHandle, AppContext as _, Bounds, ElementId, KeyUpEvent, Keystroke, Modifiers,
+        Pixels, PlatformInput, ScrollDelta, ScrollEvent, TestAppContext, VisualTestContext,
+        WindowOptions, point, px,
     };
 
     use super::{AboutView, Licenses, SingleWindow};
@@ -512,8 +546,8 @@ mod tests {
         assert!(shows(window, "open-licenses", cx));
     }
 
-    #[gpui_kit::test]
-    fn a_press_at_the_end_of_a_row_opens_the_component(cx: &mut TestAppContext) {
+    /// Opens the list and returns the window and the bounds of the first row.
+    fn open_list(cx: &mut TestAppContext) -> (AnyWindowHandle, Bounds<Pixels>) {
         let window = open(cx);
         press(window, "tab enter", cx);
         let row = cx
@@ -523,6 +557,25 @@ mod tests {
                     .bounds()
             })
             .unwrap();
+        (window, row)
+    }
+
+    #[gpui_kit::test]
+    fn the_wheel_scrolls_the_list_over_the_scrollbar_too(cx: &mut TestAppContext) {
+        let (window, row) = open_list(cx);
+        let mut visual = VisualTestContext::from_window(window, cx);
+        visual.simulate_event(ScrollEvent {
+            position: point(row.right() + px(4.), row.center().y),
+            delta: ScrollDelta::Pixels(point(px(0.), px(-2000.))),
+            ..Default::default()
+        });
+        draw(window, cx);
+        assert!(!shows(window, ("component", 0_usize), cx));
+    }
+
+    #[gpui_kit::test]
+    fn a_press_at_the_end_of_a_row_opens_the_component(cx: &mut TestAppContext) {
+        let (window, row) = open_list(cx);
         let end = point(row.right() - px(4.), row.center().y);
         let mut visual = VisualTestContext::from_window(window, cx);
         // The scrollbar shows once the pointer is over it.
