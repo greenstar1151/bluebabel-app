@@ -417,7 +417,7 @@ impl SonyMdrV2 {
 
     fn writable_base(&self) -> bool {
         self.profile.is_verified()
-            && self.settings.is_some()
+            && self.settings.is_some_and(NoiseSettings::is_writable)
             && !self.unsettled
             && !self.refresh_needed
             && self.read != Some(Read::Observe)

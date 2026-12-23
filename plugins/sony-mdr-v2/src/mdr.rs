@@ -80,6 +80,10 @@ impl NoiseSettings {
         }
     }
 
+    pub(crate) fn is_writable(self) -> bool {
+        matches!(self, Self::Block(_))
+    }
+
     pub(crate) fn set_payload(self, mode: Mode) -> Option<Vec<u8>> {
         let Self::Block(mut body) = self else {
             return None;

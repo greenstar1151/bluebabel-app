@@ -17,6 +17,8 @@ Under the selection rules, an exact profile (service, vendor, and product) takes
 
 WH-1000XM6 is the only model with recorded sessions. It alone receives mode changes, wear state reporting, placement restrictions, and the wider set of handshake queries (including the second function table and the codec query).
 
+The engine changes modes only through report type `0x19`. A WH-1000XM6 that does not list the function for it is read-only as well.
+
 For every other model, the engine reads model name, firmware version, battery, and noise mode, and changes nothing (every reported noise option has write level `none` and no restriction). During the handshake it requests only firmware, model name, and the table 1 function list; it does not query the second table, the codec, or the wear state. After the handshake it asks only for functions listed in the table 1 function list, because headsets have been reported to answer queries for unlisted functions with a state that is not theirs.
 
 The engine reads up to three battery reports, each selected by the listed function, and merges them into one battery section: one for the headset, one for both earbuds, and one for the case. An earbud at level 0 is treated as not connected and gives no reading unless it is charging; the case is treated the same way. If no battery function is listed, battery availability is reported as `unsupported`.
