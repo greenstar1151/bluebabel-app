@@ -4,9 +4,9 @@ use std::time::Duration;
 
 use gpui::{
     AnyElement, App, AppContext, Bounds, Context, ElementId, Entity, FocusHandle,
-    InteractiveElement, IntoElement, MouseExitEvent, MouseMoveEvent, ParentElement, Pixels, Render,
-    RenderOnce, SharedString, StatefulInteractiveElement, Styled, Subscription, WeakEntity, Window,
-    canvas, div, px,
+    InteractiveElement, IntoElement, MouseExitEvent, MouseMoveEvent, ParentElement, Pixels, Point,
+    Render, RenderOnce, SharedString, StatefulInteractiveElement, Styled, Subscription, WeakEntity,
+    Window, canvas, div, px,
 };
 use gpui_base::{Placement, TooltipOverlay, TooltipRequest};
 
@@ -45,6 +45,8 @@ struct Trigger {
     over_bubble: bool,
     /// The pointer has moved in the window since it entered.
     pointer_inside: bool,
+    /// Where the pointer last was in the window.
+    pointer: Point<Pixels>,
     /// The platform said that the pointer was over the window when it last moved.
     window_hovered: bool,
     keyboard: bool,
@@ -97,6 +99,7 @@ impl Trigger {
             over_trigger: false,
             over_bubble: false,
             pointer_inside: false,
+            pointer: window.mouse_position(),
             window_hovered: false,
             keyboard: false,
             dismissed: false,
@@ -263,11 +266,14 @@ impl RenderOnce for Tooltip {
                             pointer.update(cx, |_, cx| cx.defer_in(window, Trigger::leave));
                         }
                         let entered = pointer.clone();
-                        window.on_mouse_event(move |_: &MouseMoveEvent, phase, window, cx| {
+                        window.on_mouse_event(move |event: &MouseMoveEvent, phase, window, cx| {
                             if phase.bubble() {
                                 entered.update(cx, |this, cx| {
                                     this.window_hovered = window.is_window_hovered();
-                                    if !this.pointer_inside {
+                                    // Linux desktops report a move to the same place when another
+                                    // window is activated.
+                                    let last = std::mem::replace(&mut this.pointer, event.position);
+                                    if !this.pointer_inside && event.position != last {
                                         // After GPUI has reported where the pointer came back.
                                         cx.defer_in(window, |this, window, cx| {
                                             this.point(this.over_trigger, true, window, cx);
@@ -298,7 +304,7 @@ mod tests {
         Button, ScrollArea,
         testing::{Probe, Stage, measured, probe},
     };
-    use gpui::{Point, ScrollDelta, ScrollEvent, ScrollHandle, TestAppContext, point};
+    use gpui::{ScrollDelta, ScrollEvent, ScrollHandle, TestAppContext, point};
 
     struct Harness {
         focus: FocusHandle,
@@ -432,7 +438,7 @@ mod tests {
         assert!(shown(&mut stage));
         stage.leave();
         assert!(!shown(&mut stage));
-        stage.move_to(trigger);
+        stage.move_to(trigger + point(px(1.), px(0.)));
         assert!(shown(&mut stage), "the pointer came back onto the trigger");
         stage.leave();
         assert!(!shown(&mut stage));
@@ -478,7 +484,7 @@ mod tests {
         stage.change(|late| late.mounted = true);
         assert!(stage.semantics("save").bounds().contains(&place));
         assert!(!shown(&mut stage));
-        stage.move_to(place);
+        stage.move_to(place + point(px(1.), px(0.)));
         assert!(shown(&mut stage));
     }
 
@@ -555,11 +561,16 @@ mod tests {
     fn the_description_goes_when_the_window_is_deactivated(cx: &mut TestAppContext) {
         let bounds = Probe::default();
         let mut stage = Stage::open(cx, |focus| Harness { focus, bounds: bounds.clone() });
+        let trigger = measured(&bounds).center();
         stage.move_to(point(px(400.), px(250.)));
-        stage.move_to(measured(&bounds).center());
+        stage.move_to(trigger);
         assert!(rests_shown(&mut stage));
         stage.cx.deactivate_window();
         assert!(!rests_shown(&mut stage));
+        stage.move_to(trigger);
+        assert!(!rests_shown(&mut stage), "the pointer has not moved");
+        stage.move_to(trigger + point(px(1.), px(0.)));
+        assert!(rests_shown(&mut stage));
     }
 
     struct Live {

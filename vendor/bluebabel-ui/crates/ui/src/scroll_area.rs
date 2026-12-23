@@ -365,7 +365,7 @@ impl RenderOnce for ScrollArea {
             focus_border = interaction::focus_visible(&focus, window).then(|| {
                 div()
                     .absolute()
-                    .inset(px(controls.focus_outline_offset))
+                    .inset_0()
                     .rounded(theme.radius(Radius::Medium))
                     .border(px(controls.focus_outline_width))
                     .border_color(theme.palette().on_surface)
