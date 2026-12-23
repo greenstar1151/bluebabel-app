@@ -534,6 +534,9 @@ impl<T: Clone + PartialEq + 'static> RenderOnce for ButtonGroup<T> {
 
         let mut group = gpui_base::RadioGroup::new(self.id)
             .axis(Axis::Horizontal)
+            // AccessKit's platform adapters read the size of a set from the
+            // container of its items, not from the items.
+            .aria_size_of_set(count)
             .when_some(self.accessibility_label, |group, label| group.aria_label(label))
             .when_some(self.focus_handle, |group, handle| group.track_focus(&handle))
             .when_some(on_key_down, |group, on_key_down| group.on_key_down(on_key_down))
