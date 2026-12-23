@@ -48,6 +48,47 @@ cargo run --locked
 
 BlueBabel opens its window, which lists your paired devices, and adds an icon to the notification area of the taskbar. Windows may keep a new icon among the hidden ones, behind the arrow beside the notification area. Click the icon for a popover that shows one headset’s connection, battery and noise control, with your other audio devices listed below it. Closing the window leaves BlueBabel running in the notification area. To open the window again, click **Open BlueBabel** in the popover or in the icon’s right-click menu, or start BlueBabel again. To quit, click **Exit** in the popover or in that menu.
 
+### Build and install an MSIX package
+
+To install BlueBabel as an MSIX package instead of running it with Cargo, you need Python 3.11 or later in addition to the Windows SDK. Running `python scripts/package-windows.py` builds the release executable and writes an unsigned package to `target\BlueBabel.msix`.
+
+Windows installs a package only when it is signed with a certificate the computer trusts. Passing `--certificate <thumbprint>` signs the package with a code signing certificate from your personal store and takes the package’s publisher from the certificate’s subject, because Windows requires the two to match.
+
+For local use, create a self-signed certificate in PowerShell (it prints the thumbprint) and export its public certificate to a file outside the repository using a full path.
+
+```powershell
+New-SelfSignedCertificate -Type CodeSigningCert -Subject 'CN=BlueBabel' -CertStoreLocation Cert:\CurrentUser\My
+Export-Certificate -Cert Cert:\CurrentUser\My\<thumbprint> -FilePath '<full-path>\BlueBabel.cer'
+```
+
+Import that file into `Cert:\LocalMachine\TrustedPeople` in an elevated PowerShell.
+
+```powershell
+Import-Certificate -FilePath '<full-path>\BlueBabel.cer' -CertStoreLocation Cert:\LocalMachine\TrustedPeople
+```
+
+Then build and install the signed package from a normal PowerShell in the repository.
+
+```powershell
+python scripts/package-windows.py --certificate <thumbprint>
+Add-AppxPackage target\BlueBabel.msix
+```
+
+Quit BlueBabel before installing an update. Because the package takes its version from `Cargo.toml`, Windows refuses a rebuilt package with the same version; remove the installed one first with `Get-AppxPackage dev.bluebabel.app | Remove-AppxPackage`. Uninstall BlueBabel from Settings like any other app.
+
+Trusting a certificate affects the whole computer. When you no longer need it, withdraw that trust in an elevated PowerShell.
+
+```powershell
+Remove-Item Cert:\LocalMachine\TrustedPeople\<thumbprint>
+```
+
+In a normal PowerShell, delete the certificate, its private key, and the public copy `New-SelfSignedCertificate` puts in `Cert:\CurrentUser\CA`.
+
+```powershell
+Remove-Item Cert:\CurrentUser\My\<thumbprint> -DeleteKey
+Remove-Item Cert:\CurrentUser\CA\<thumbprint>
+```
+
 ## Use a headset
 
 Choose a headset from the paired-device list and click **Connect**. BlueBabel connects to a headset only when you ask, and keeps that connection open with the window and the popover closed until you disconnect or quit. It checks for a compatible device plugin when you connect. Battery levels and listening mode reflect what the headset reports. While a mode change is pending, BlueBabel keeps showing the last reported mode and then shows the request’s outcome.
