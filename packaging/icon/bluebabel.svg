@@ -1,17 +1,14 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="48" height="48" viewBox="0 0 48 48">
-  <!-- Edges lie on whole units, which are whole pixels at 48, 96 and 144 pixels. -->
-  <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
-    <stop offset="0" stop-color="#4a8cff"/>
-    <stop offset="0.45" stop-color="#1f63f2"/>
-    <stop offset="1" stop-color="#0a3fd0"/>
-  </linearGradient>
-  <filter id="shadow" x="-20%" y="-20%" width="140%" height="150%">
-    <feDropShadow dx="0" dy="0.5" stdDeviation="0.6" flood-color="#04206e" flood-opacity="0.35"/>
-  </filter>
+  <!-- For every size without a drawing of its own. -->
+  <defs>
+    <linearGradient id="tile" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#4a8cff"/>
+      <stop offset=".45" stop-color="#1f63f2"/>
+      <stop offset="1" stop-color="#0a3fd0"/>
+    </linearGradient>
+  </defs>
   <rect x="3" y="3" width="42" height="42" rx="9.5" fill="url(#tile)"/>
-  <g fill="#fff" filter="url(#shadow)">
-    <path d="M13 28.75V24a11 11 0 0 1 22 0v4.75" fill="none" stroke="#fff" stroke-width="4"/>
-    <rect x="11" y="25" width="8" height="12" rx="3.75"/>
-    <rect x="29" y="25" width="8" height="12" rx="3.75"/>
-  </g>
+  <path fill="#78a8ff" d="M32 34.069L29.91 36.433L24 30.522L24 29.636L25.773 28.158L26.955 27.567L29.91 30.522L32 30.522Z"/>
+  <path fill="#b4d0ff" d="M16 34.069L16 30.522L18.09 30.522L21.045 27.567L26.955 27.567L24 30.522L18.09 36.433Z"/>
+  <path fill="#fff" d="M28.686 11.567L37.045 19.926L37.045 24.612L40 27.567L40 33.478L37.045 36.433L29.91 36.433L29.91 30.522L32.866 27.567L32.866 21.657L26.955 15.746L21.045 15.746L15.134 21.657L15.134 27.567L18.09 30.522L18.09 36.433L10.955 36.433L8 33.478L8 27.567L10.955 24.612L10.955 19.926L19.314 11.567Z"/>
 </svg>

@@ -37,6 +37,9 @@ use gpui_kit::*;
 use icons::{Icon, status_mark};
 use registry::{Registration, Registry};
 
+/// Names the app to the desktop. The bundle identifier in `packaging/macos` and the names
+/// of the files in `packaging/linux` are the same.
+const APP_ID: &str = "dev.bluebabel.app";
 /// The app offers no opt-in for experimental writes, so options a plugin has not
 /// verified on the connected model stay read-only.
 const EXPERIMENTAL_WRITES: bool = false;
@@ -605,7 +608,7 @@ impl Options {
 fn connects_to_devices() -> bool {
     objc2_foundation::NSBundle::mainBundle()
         .bundleIdentifier()
-        .is_some_and(|id| id.to_string() == "dev.bluebabel.app")
+        .is_some_and(|id| id.to_string() == APP_ID)
 }
 
 #[cfg(not(target_os = "macos"))]
@@ -749,6 +752,10 @@ fn open_device_window(
         ))),
         window_min_size: Some(min_size),
         titlebar: Some(titlebar),
+        // A Linux desktop finds the window's desktop entry, and the icon in it, by this ID.
+        app_id: Some(APP_ID.into()),
+        #[cfg(target_os = "linux")]
+        icon: icons::window_icon(),
         ..Default::default()
     };
     let opening = gpui_kit::open_window(options, cx, |window, cx| {
