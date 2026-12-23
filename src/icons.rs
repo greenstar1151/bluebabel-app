@@ -21,6 +21,8 @@ pub(crate) enum Icon {
     History,
     ViewOnly,
     Alert,
+    Info,
+    ChevronLeft,
     ChevronRight,
     ChevronDown,
     WindowMinimize,
@@ -31,7 +33,7 @@ pub(crate) enum Icon {
 
 impl Icon {
     #[cfg(test)]
-    const ALL: [Self; 18] = [
+    const ALL: [Self; 20] = [
         Self::Headphones,
         Self::Speaker,
         Self::Device,
@@ -44,6 +46,8 @@ impl Icon {
         Self::History,
         Self::ViewOnly,
         Self::Alert,
+        Self::Info,
+        Self::ChevronLeft,
         Self::ChevronRight,
         Self::ChevronDown,
         Self::WindowMinimize,
@@ -66,6 +70,8 @@ impl Icon {
             Self::History => "icons/history.svg",
             Self::ViewOnly => "icons/view-only.svg",
             Self::Alert => "icons/alert.svg",
+            Self::Info => "icons/info.svg",
+            Self::ChevronLeft => "icons/chevron-left.svg",
             Self::ChevronRight => "icons/chevron-right.svg",
             Self::ChevronDown => "icons/chevron-down.svg",
             Self::WindowMinimize => "icons/window-minimize.svg",
@@ -94,11 +100,20 @@ pub(crate) fn window_icon() -> Option<Arc<image::RgbaImage>> {
     Some(Arc::new(icon.into_rgba8()))
 }
 
-/// Embedded SVG asset source for [`Icon`].
+/// The app's icon in its colors, for [`img`]. It is large enough for the About window on a
+/// display that doubles every pixel.
+pub(crate) const APP_ICON: &str = "app-icon.png";
+
+/// Embedded asset source for [`Icon`] and [`APP_ICON`].
 pub(crate) struct Assets;
 
 impl AssetSource for Assets {
     fn load(&self, path: &str) -> Result<Option<Cow<'static, [u8]>>> {
+        if path == APP_ICON {
+            return Ok(Some(Cow::Borrowed(include_bytes!(
+                "../packaging/linux/share/icons/hicolor/256x256/apps/dev.bluebabel.app.png"
+            ))));
+        }
         Ok(svg_markup(path).map(|markup| Cow::Borrowed(markup.as_bytes())))
     }
 
@@ -117,6 +132,8 @@ impl AssetSource for Assets {
                 "icons/history.svg".into(),
                 "icons/view-only.svg".into(),
                 "icons/alert.svg".into(),
+                "icons/info.svg".into(),
+                "icons/chevron-left.svg".into(),
                 "icons/chevron-right.svg".into(),
                 "icons/chevron-down.svg".into(),
                 "icons/window-minimize.svg".into(),
@@ -207,6 +224,18 @@ pub(crate) fn svg_markup(path: &str) -> Option<&'static str> {
             r##"<circle cx="12" cy="12" r="9"/>"##,
             r##"<line x1="12" x2="12" y1="8" y2="12.5"/>"##,
             r##"<circle cx="12" cy="16.2" r="1" fill="#000" stroke="none"/>"##,
+            r##"</svg>"##
+        )),
+        "icons/info.svg" => Some(concat!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="1.85" stroke-linecap="round" stroke-linejoin="round">"##,
+            r##"<circle cx="12" cy="12" r="9"/>"##,
+            r##"<line x1="12" x2="12" y1="11.5" y2="16"/>"##,
+            r##"<circle cx="12" cy="7.8" r="1" fill="#000" stroke="none"/>"##,
+            r##"</svg>"##
+        )),
+        "icons/chevron-left.svg" => Some(concat!(
+            r##"<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#000" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">"##,
+            r##"<path d="m15 18-6-6 6-6"/>"##,
             r##"</svg>"##
         )),
         "icons/chevron-right.svg" => Some(concat!(

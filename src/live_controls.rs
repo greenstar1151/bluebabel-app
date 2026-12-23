@@ -14,7 +14,9 @@ use crate::devices::Devices;
 use crate::icons::{Icon, status_mark};
 use crate::live::{ConnectionOutcome, Live, Phase};
 use crate::session::{RequestError, RequestOutcome, is_eligible};
-use crate::{DeviceSnapshot, DeviceView, Layout, window_pane, window_top_inset};
+use crate::{
+    DeviceSnapshot, DeviceView, Layout, about, keyed_focus_handle, window_pane, window_top_inset,
+};
 
 impl DeviceView {
     /// The app's devices. Only a view that was given them renders the live workspace.
@@ -97,6 +99,7 @@ impl DeviceView {
     fn render_onboarding(&self, window: &Window, cx: &mut Context<Self>) -> AnyElement {
         let theme = *cx.theme();
         div()
+            .relative()
             .size_full()
             .flex()
             .items_center()
@@ -109,6 +112,13 @@ impl DeviceView {
                     .radius(Radius::ExtraLarge)
                     .w_full()
                     .max_w(px(400.)),
+            )
+            .child(
+                div()
+                    .absolute()
+                    .bottom_0()
+                    .left_0()
+                    .child(render_app_buttons(cx)),
             )
             .into_any_element()
     }
@@ -228,6 +238,7 @@ impl DeviceView {
                     .pb(theme.space(Space::Large))
                     .child(content),
             )
+            .child(render_app_buttons(cx))
             .into_any_element()
     }
 
@@ -1001,15 +1012,14 @@ impl Selected {
     }
 }
 
-fn keyed_focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> FocusHandle {
-    window
-        .use_keyed_state(
-            ElementId::NamedChild(std::sync::Arc::new(id.clone()), "focus".into()),
-            cx,
-            |_, cx| cx.focus_handle(),
-        )
-        .read(cx)
-        .clone()
+/// The row of small buttons for the app itself, in the lower leading corner of the window.
+fn render_app_buttons(cx: &App) -> Div {
+    let theme = *cx.theme();
+    div()
+        .flex()
+        .px(theme.space(Space::Small))
+        .py(theme.space(Space::ExtraSmall))
+        .child(about::open_button(cx))
 }
 
 fn phase_detail_label(phase: Phase) -> &'static str {

@@ -60,8 +60,14 @@ pub(crate) fn show_again() -> bool {
     bring_forward(FATAL_TITLE)
 }
 
-/// Reports the error that kept the window or the popover from opening. The app goes on.
-pub(crate) fn report_window(error: impl Display) {
+/// What a dialog says when the window or the popover did not open.
+pub(crate) const WINDOW_FAILED: &str = "BlueBabel couldn't open its window. It's still running \
+     in the notification area, and you can try again from there.";
+/// What a dialog says when the About window did not open.
+pub(crate) const ABOUT_FAILED: &str = "BlueBabel couldn't open the About window.";
+
+/// Reports the error that kept a window from opening. The app goes on.
+pub(crate) fn report_window(message: &'static str, error: impl Display) {
     let error = error.to_string();
     // Another window coming to the front calls into GPUI's before the change is complete,
     // so this too happens on another thread than the one that is updating the app.
@@ -69,12 +75,7 @@ pub(crate) fn report_window(error: impl Display) {
         // Each click on the icon can fail again while the dialog is open, and the dialog
         // can be behind another window.
         if !bring_forward(TITLE) {
-            show(
-                TITLE,
-                "BlueBabel couldn't open its window. It's still running in the \
-                 notification area, and you can try again from there.",
-                error,
-            );
+            show(TITLE, message, error);
         }
     });
 }

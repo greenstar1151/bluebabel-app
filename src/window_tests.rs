@@ -59,8 +59,9 @@ fn the_close_key_closes_after_the_focused_connection_button_disappears(cx: &mut 
         window.draw(cx).clear(cx);
     })
     .unwrap();
-    // Tab 1: Refresh button; Tab 2: Device row; Tab 3: Connect button in detail header.
-    cx.simulate_keystrokes(handle, "tab tab tab");
+    // Tab 1: Refresh button; Tab 2: Device row; Tab 3: About button; Tab 4: Connect button
+    // in detail header.
+    cx.simulate_keystrokes(handle, "tab tab tab tab");
     cx.update_window(handle, |_, window, cx| {
         window.draw(cx).clear(cx);
         assert_eq!(

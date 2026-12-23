@@ -2,9 +2,9 @@
 //! app's main surface, and the window that the popover opens.
 //!
 //! The app keeps running with neither open. On macOS it shows in the Dock only while
-//! the window is open: the bundle declares the app an agent, and the app takes its place
-//! in the Dock when it opens the window. On Windows the taskbar shows the app's button
-//! while the window is open, as it does for any window.
+//! that window or the About window is open: the bundle declares the app an agent, and the
+//! app takes its place in the Dock when it opens one of them. On Windows the taskbar shows
+//! the app's button while a window is open, as it does for any app.
 
 use std::io::{self, Write as _};
 use std::time::{Duration, Instant};
@@ -13,9 +13,12 @@ use bluebabel_rfcomm::BluetoothAuthorization;
 use gpui_kit::*;
 
 use crate::DeviceView;
+#[cfg(target_os = "macos")]
+use crate::about;
 use crate::devices::Devices;
 #[cfg(target_os = "macos")]
 use crate::menu_bar::{MenuBarItem as Item, make_borderless};
+use crate::single_window::SingleWindow;
 #[cfg(target_os = "windows")]
 use crate::tray::Item;
 
@@ -51,31 +54,17 @@ pub(crate) struct Placement {
     pub grows_up: bool,
 }
 
-/// A window that the shell opens. GPUI opens it only after the call that asks for it
-/// has returned.
-#[derive(Clone, Copy)]
-enum ShellWindow {
-    Closed,
-    Opening,
-    Open(AnyWindowHandle),
-}
-
-impl ShellWindow {
-    /// Whether the window was open and is no longer one of the app's `open` windows.
-    fn has_closed(self, open: &[AnyWindowHandle]) -> bool {
-        matches!(self, Self::Open(window) if !open.contains(&window))
-    }
-}
-
 struct Shell {
     item: Item,
     devices: Entity<Devices>,
-    popover: ShellWindow,
+    popover: SingleWindow,
     popover_grows_up: bool,
     /// Whether the window took the popover's place since the popover was asked for.
     popover_dismissed: bool,
-    window: ShellWindow,
+    window: SingleWindow,
     popover_closed_at: Option<Instant>,
+    #[cfg(target_os = "macos")]
+    in_dock: bool,
 }
 
 impl Global for Shell {}
@@ -87,12 +76,9 @@ pub(crate) fn start(devices: Entity<Devices>, cx: &mut App) {
     install(devices, cx);
     if opens_window_at_launch(authorization) {
         show_window(cx);
-    } else {
-        // GPUI gives the app a place in the Dock as it starts, whatever the bundle
-        // declares.
-        #[cfg(target_os = "macos")]
-        cx.set_activation_policy(ActivationPolicy::Accessory);
     }
+    #[cfg(target_os = "macos")]
+    update_dock(cx);
 }
 
 fn install(devices: Entity<Devices>, cx: &mut App) {
@@ -103,11 +89,15 @@ fn install(devices: Entity<Devices>, cx: &mut App) {
     cx.set_global(Shell {
         item: Item::new("BlueBabel", events),
         devices,
-        popover: ShellWindow::Closed,
+        popover: SingleWindow::Closed,
         popover_grows_up: false,
         popover_dismissed: false,
-        window: ShellWindow::Closed,
+        window: SingleWindow::Closed,
         popover_closed_at: None,
+        // GPUI gives the app a place in the Dock as it starts, whatever the bundle
+        // declares.
+        #[cfg(target_os = "macos")]
+        in_dock: true,
     });
     cx.spawn(async move |cx| {
         while let Ok(event) = reported.recv().await {
@@ -155,22 +145,40 @@ fn forget_closed_windows(cx: &mut App) {
     let open = cx.windows();
     let shell = cx.global_mut::<Shell>();
     if shell.popover.has_closed(&open) {
-        shell.popover = ShellWindow::Closed;
+        shell.popover = SingleWindow::Closed;
         shell.popover_closed_at = Some(Instant::now());
     }
     if shell.window.has_closed(&open) {
-        shell.window = ShellWindow::Closed;
-        #[cfg(target_os = "macos")]
-        cx.set_activation_policy(ActivationPolicy::Accessory);
+        shell.window = SingleWindow::Closed;
+    }
+    #[cfg(target_os = "macos")]
+    update_dock(cx);
+}
+
+/// Shows the app in the Dock while its window or the About window is open.
+#[cfg(target_os = "macos")]
+pub(crate) fn update_dock(cx: &mut App) {
+    let about_closed = about::is_closed(cx);
+    let Some(shell) = cx.has_global::<Shell>().then(|| cx.global_mut::<Shell>()) else {
+        return;
+    };
+    let in_dock = !(about_closed && matches!(shell.window, SingleWindow::Closed));
+    if shell.in_dock != in_dock {
+        shell.in_dock = in_dock;
+        cx.set_activation_policy(if in_dock {
+            ActivationPolicy::Regular
+        } else {
+            ActivationPolicy::Accessory
+        });
     }
 }
 
 fn toggle_popover(clicked_at: Instant, cx: &mut App) {
     let shell = cx.global::<Shell>();
     match shell.popover {
-        ShellWindow::Closed => {}
-        ShellWindow::Opening => return,
-        ShellWindow::Open(popover) => {
+        SingleWindow::Closed => {}
+        SingleWindow::Opening => return,
+        SingleWindow::Open(popover) => {
             let _ = popover.update(cx, |_, window, _| window.remove_window());
             return;
         }
@@ -213,7 +221,7 @@ fn open_popover(cx: &mut App) {
         cx.new(|cx| DeviceView::popover(devices, max_height, window, cx))
     });
     let shell = cx.global_mut::<Shell>();
-    shell.popover = ShellWindow::Opening;
+    shell.popover = SingleWindow::Opening;
     shell.popover_dismissed = false;
     cx.spawn(async move |cx| {
         let opened = opening.await;
@@ -227,13 +235,16 @@ fn open_popover(cx: &mut App) {
                 Err(error) => {
                     let _ = writeln!(io::stderr(), "cannot open the popover: {error:#}");
                     #[cfg(target_os = "windows")]
-                    crate::failure::report_window(format_args!("{error:#}"));
-                    cx.global_mut::<Shell>().popover = ShellWindow::Closed;
+                    crate::failure::report_window(
+                        crate::failure::WINDOW_FAILED,
+                        format_args!("{error:#}"),
+                    );
+                    cx.global_mut::<Shell>().popover = SingleWindow::Closed;
                     return;
                 }
             };
             let shell = cx.global_mut::<Shell>();
-            shell.popover = ShellWindow::Open(popover);
+            shell.popover = SingleWindow::Open(popover);
             let dismissed = shell.popover_dismissed;
             let _ = popover.update(cx, |_, window, _| {
                 if dismissed {
@@ -297,14 +308,14 @@ pub(crate) fn show_window(cx: &mut App) {
     let shell = cx.global_mut::<Shell>();
     // A popover that is still opening closes once it is open.
     shell.popover_dismissed = true;
-    if let ShellWindow::Open(popover) = shell.popover {
+    if let SingleWindow::Open(popover) = shell.popover {
         let _ = popover.update(cx, |_, window, _| window.remove_window());
     }
     match cx.global::<Shell>().window {
-        ShellWindow::Closed => open_window(cx),
+        SingleWindow::Closed => open_window(cx),
         // The window comes to the front once it is open.
-        ShellWindow::Opening => {}
-        ShellWindow::Open(window) => {
+        SingleWindow::Opening => {}
+        SingleWindow::Open(window) => {
             let _ = window.update(cx, |_, window, _| window.activate_window());
             cx.activate(true);
         }
@@ -312,12 +323,12 @@ pub(crate) fn show_window(cx: &mut App) {
 }
 
 fn open_window(cx: &mut App) {
-    // The Dock shows the app while its window is open.
+    cx.global_mut::<Shell>().window = SingleWindow::Opening;
+    // The app takes its place in the Dock before the window opens.
     #[cfg(target_os = "macos")]
-    cx.set_activation_policy(ActivationPolicy::Regular);
+    update_dock(cx);
     let devices = cx.global::<Shell>().devices.clone();
     let opening = crate::open_device_window(None, Some(devices), cx);
-    cx.global_mut::<Shell>().window = ShellWindow::Opening;
     cx.spawn(async move |cx| {
         let opened = opening.await;
         cx.update(|cx| {
@@ -327,7 +338,7 @@ fn open_window(cx: &mut App) {
             }
             match opened {
                 Ok(window) => {
-                    cx.global_mut::<Shell>().window = ShellWindow::Open(window);
+                    cx.global_mut::<Shell>().window = SingleWindow::Open(window);
                     cx.activate(true);
                     // It may have closed before it was recorded as open.
                     forget_closed_windows(cx);
@@ -336,10 +347,13 @@ fn open_window(cx: &mut App) {
                     // The item stays, and the window can be asked for again.
                     let _ = writeln!(io::stderr(), "cannot open the window: {error:#}");
                     #[cfg(target_os = "windows")]
-                    crate::failure::report_window(format_args!("{error:#}"));
-                    cx.global_mut::<Shell>().window = ShellWindow::Closed;
+                    crate::failure::report_window(
+                        crate::failure::WINDOW_FAILED,
+                        format_args!("{error:#}"),
+                    );
+                    cx.global_mut::<Shell>().window = SingleWindow::Closed;
                     #[cfg(target_os = "macos")]
-                    cx.set_activation_policy(ActivationPolicy::Accessory);
+                    update_dock(cx);
                 }
             }
         });

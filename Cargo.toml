@@ -23,6 +23,7 @@ bluebabel-ui = { path = "vendor/bluebabel-ui/crates/ui" }
 # Without default features gpui-kit is GPUI, the platform backend and gpui-base. Its
 # `gpui-pre` feature selects the `gpui` crate as the engine, as opposed to `gpui-fast`.
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "x11"] }
+gpui-base = "=1.1.0"
 hex = "0.4"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
@@ -36,7 +37,6 @@ uuid = { version = "1", features = ["serde"] }
 async-channel = "2"
 bluebabel-rfcomm = { path = "crates/rfcomm" }
 futures-lite = "2"
-gpui-base = "=1.1.0"
 raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
@@ -85,7 +85,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = [
     "NSString",
 ] }
 
-[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dev-dependencies]
+[dev-dependencies]
 gpui-base = { version = "=1.1.0", features = ["test-support"] }
 
 [build-dependencies]
