@@ -73,8 +73,8 @@ pub(crate) struct GalaxyBuds {
     published_restrictions: Restrictions,
     /// Levels of the left earbud, the right earbud and the case. Zero is an absent component.
     levels: [u8; 3],
-    /// The charging flags of the earbuds, from the latest report that carried them.
-    earbuds_charging: Option<u8>,
+    /// Whether each earbud is charging, with the placement it had when a report said so.
+    earbuds_charging: [Option<(bool, u8)>; 2],
     /// Only the short status report states whether the case is charging.
     case_charging: Option<bool>,
     pending: Option<PendingWrite>,
@@ -138,10 +138,12 @@ impl GalaxyBuds {
     /// The battery section as the reports so far describe it. A report replaces only
     /// what it states, so the section keeps the rest from earlier reports.
     fn battery(&self) -> Effect {
-        let earbud = |mask| self.earbuds_charging.map(|flags| flags & mask != 0);
+        let [left, right] = self
+            .earbuds_charging
+            .map(|state| state.map(|(charging, _)| charging));
         let readings = [
-            (Component::Left, earbud(LEFT_CHARGING)),
-            (Component::Right, earbud(RIGHT_CHARGING)),
+            (Component::Left, left),
+            (Component::Right, right),
             (Component::Case, self.case_charging),
         ]
         .into_iter()
@@ -157,6 +159,22 @@ impl GalaxyBuds {
             availability: Availability::Available,
             readings,
         }))
+    }
+
+    /// Records the charging flags of a report. A report without them keeps the state of an
+    /// earbud that is still where it was, because going into or out of the case starts or
+    /// stops the charging.
+    fn observe_charging(&mut self, flags: Option<u8>, placement: u8) {
+        let earbuds = [
+            (LEFT_CHARGING, placement >> 4),
+            (RIGHT_CHARGING, placement & 0x0f),
+        ];
+        for (charging, (mask, state)) in self.earbuds_charging.iter_mut().zip(earbuds) {
+            *charging = match flags {
+                Some(flags) => Some((flags & mask != 0, state)),
+                None => charging.filter(|(_, at)| *at == state),
+            };
+        }
     }
 
     /// Records what a report says about placement and the single earbud setting, and
@@ -299,9 +317,10 @@ impl GalaxyBuds {
                     self.mark_observed(&mut became_ready, &mut effects);
                     self.levels = [*left, *right, *case];
                     // A report can end before the flags.
-                    if let Some(charging) = tail.first() {
-                        self.earbuds_charging = Some(*charging);
-                        self.case_charging = Some(*charging & CASE_CHARGING != 0);
+                    let flags = tail.first().copied();
+                    self.observe_charging(flags, *placement);
+                    if let Some(flags) = flags {
+                        self.case_charging = Some(flags & CASE_CHARGING != 0);
                     }
                     effects.push(self.battery());
                     self.observe_placement(Some(*placement), None, &mut effects);
@@ -342,9 +361,7 @@ impl GalaxyBuds {
                     // this report was seen to set it only once.
                     let later = |index: usize| tail.get(index).filter(|_| self.is_verified());
                     let (flags, setting) = (later(29).copied(), later(14).copied());
-                    if flags.is_some() {
-                        self.earbuds_charging = flags;
-                    }
+                    self.observe_charging(flags, *placement);
                     effects.push(self.battery());
                     self.observe_placement(Some(*placement), setting, &mut effects);
                     self.handle_status_mode(*mode, &mut effects);
@@ -353,6 +370,9 @@ impl GalaxyBuds {
                     self.mark_observed(&mut became_ready, &mut effects);
                     let setting = tail.get(2).filter(|_| self.is_verified()).copied();
                     let placement = tail.first().copied();
+                    if let Some(placement) = placement {
+                        self.observe_charging(None, placement);
+                    }
                     self.observe_placement(placement, setting, &mut effects);
                     self.handle_attributable_mode(*mode, &mut effects);
                 }
@@ -1229,6 +1249,47 @@ mod tests {
                 (Case, 71, Some(true)),
             ])
         );
+    }
+
+    #[test]
+    fn a_report_without_charging_flags_keeps_them_only_for_an_earbud_that_stayed_put() {
+        let charging = |engine: &mut Box<dyn Engine>, frame: &[u8]| {
+            let effects = engine.step(Input::Received(frame));
+            effects.into_iter().find_map(|effect| match effect {
+                Effect::Publish(Section::Battery(battery)) => Some(
+                    battery
+                        .readings
+                        .iter()
+                        .map(|r| r.charging)
+                        .collect::<Vec<_>>(),
+                ),
+                _ => None,
+            })
+        };
+        // Buds3 Pro, whose extended status is not known to carry the flags.
+        let extended = |placement| {
+            let mut payload = extended_payload_from([340, 341]);
+            (payload[2], payload[3], payload[6], payload[7]) = (90, 90, placement, 70);
+            payload[43] = 0x14;
+            test_frame(EXTENDED_STATUS, &payload, 0)
+        };
+        let short = test_frame(STATUS, &[1, 90, 90, 1, 1, 0x33, 70, 0x15], 0);
+        let (yes, unknown) = (Some(true), None);
+
+        let mut engine = opened_with(&extended(0x33));
+        assert_eq!(charging(&mut engine, &short), Some(vec![yes; 3]));
+        assert_eq!(charging(&mut engine, &extended(0x33)), Some(vec![yes; 3]));
+        let left_out = charging(&mut engine, &extended(0x13));
+        assert_eq!(left_out, Some(vec![unknown, yes, yes]));
+        // Back in the case, the earbud charges or it does not.
+        let left_back = charging(&mut engine, &extended(0x33));
+        assert_eq!(left_back, Some(vec![unknown, yes, yes]));
+
+        // A move that a mode notification reports counts as well.
+        charging(&mut engine, &short);
+        charging(&mut engine, &mode_update(1, 0x31, 0));
+        let right_back = charging(&mut engine, &extended(0x33));
+        assert_eq!(right_back, Some(vec![yes, unknown, yes]));
     }
 
     #[test]
