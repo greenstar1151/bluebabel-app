@@ -75,7 +75,7 @@ pub(crate) struct GalaxyBuds {
     levels: [u8; 3],
     /// Whether each earbud is charging, with the placement it had when a report said so.
     earbuds_charging: [Option<(bool, u8)>; 2],
-    /// Only the short status report states whether the case is charging.
+    /// Whether the case is charging, taken from the short status report alone.
     case_charging: Option<bool>,
     pending: Option<PendingWrite>,
     orphaned_target: Option<u8>,
@@ -316,7 +316,7 @@ impl GalaxyBuds {
                 (STATUS, [_, left, right, _, _, placement, case, tail @ ..]) => {
                     self.mark_observed(&mut became_ready, &mut effects);
                     self.levels = [*left, *right, *case];
-                    // A report can end before the flags.
+                    // A report that ends before the flags still gives the rest.
                     let flags = tail.first().copied();
                     self.observe_charging(flags, *placement);
                     if let Some(flags) = flags {
@@ -357,8 +357,9 @@ impl GalaxyBuds {
                     self.levels = [*left, *right, case];
                     // Byte 43 of the report holds the charging flags of the short status and
                     // byte 28 the single earbud setting. Other models can place other
-                    // fields there. The case flag is left to the short status, because
-                    // this report was seen to set it only once.
+                    // fields there. The case flag is left to the short status: this
+                    // report rarely sets it, so a clear flag does not mean that the case is
+                    // not charging.
                     let later = |index: usize| tail.get(index).filter(|_| self.is_verified());
                     let (flags, setting) = (later(29).copied(), later(14).copied());
                     self.observe_charging(flags, *placement);
@@ -486,8 +487,9 @@ fn identity(model: &Model, firmware: Option<String>) -> Effect {
     }))
 }
 
-/// The build string of a debug report. The bytes behind the field are Bluetooth
-/// addresses, so anything but a build string of the model yields nothing.
+/// The build string of a debug report. A model that packs its build into three bytes has
+/// Bluetooth addresses within these 20 bytes, so only text that starts with the model's
+/// own build prefix is accepted.
 fn parse_firmware<'a>(payload: &'a [u8], model: &Model) -> Option<&'a str> {
     let field = payload.get(2..22)?;
     let end = field

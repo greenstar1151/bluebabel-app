@@ -227,8 +227,8 @@ pub(crate) fn decode(payload: &[u8]) -> Option<Message<'_>> {
     }
 }
 
-/// An earbud that is not connected reports level 0, so that level gives no reading. No
-/// report shows what the case states when it is away, and its 0 is taken the same way.
+/// Level 0 on an earbud or the case is taken to mean that it is not connected and gives no
+/// reading, unless it is charging. A headset at level 0 is still connected.
 fn battery_reading(component: Component, level: u8, charge: u8) -> Option<BatteryReading> {
     let charging = match charge {
         0 | 3 => Some(false), // Not charging or charge complete.
