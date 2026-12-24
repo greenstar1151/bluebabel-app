@@ -28,16 +28,12 @@ futures-lite = "2"
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "x11"] }
 gpui-base = "=1.1.0"
 hex = "0.4"
+raw-window-handle = "0.6"
 regex = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 uuid = { version = "1", features = ["serde"] }
-
-# The platforms on which the app lives in a status item. `build.rs` names them
-# `status_item`.
-[target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
 # The version GPUI resolves. It draws the notification area icon from the app's SVG.
@@ -58,6 +54,11 @@ windows-sys = { version = "0.61", features = [
 [target.'cfg(target_os = "linux")'.dependencies]
 # The version GPUI resolves. A window's icon on X11 has its image type.
 image = { version = "0.25", default-features = false, features = ["png"] }
+# The versions GPUI resolves. The app sends requests over GPUI's Wayland connection.
+wayland-client = { version = "0.31", features = ["system"] }
+wayland-protocols = { version = "0.32", features = ["client", "staging"] }
+# The version `bluebabel-rfcomm` uses.
+zbus = { version = "6.3", default-features = false, features = ["default-rt", "proxy", "service"] }
 
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.6"
