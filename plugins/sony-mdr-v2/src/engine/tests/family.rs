@@ -308,7 +308,7 @@ fn each_noise_report_states_its_mode_without_offering_a_change() {
     /// A listed function, a report without its opcode, the mode and the offered modes.
     type Case<'a> = (u8, &'a [u8], Option<&'a str>, Vec<&'a str>);
     let ambient_only = vec!["off", "ambient"];
-    let cases: [Case<'_>; 14] = [
+    let cases: [Case<'_>; 17] = [
         (
             0x6d,
             &[0x19, 1, 1, 0, 1, 20, 1, 2],
@@ -345,9 +345,13 @@ fn each_noise_report_states_its_mode_without_offering_a_change() {
             ambient_only.clone(),
         ),
         (0x67, &[0x22, 1, 0, 0, 20], Some("off"), ambient_only),
-        // A transition, an unknown selector, and lengths of other layouts.
+        // A transition, an unknown selector, a voice setting or a level out of range, and
+        // lengths of other layouts.
         (0x6b, &[0x17, 0, 1, 1, 1, 20], None, vec![]),
         (0x6b, &[0x17, 1, 1, 2, 1, 20], None, vec![]),
+        (0x6b, &[0x17, 1, 1, 1, 2, 20], None, vec![]),
+        (0x6b, &[0x17, 1, 1, 1, 1, 21], None, vec![]),
+        (0x6b, &[0x17, 1, 1, 1, 1, 20, 0], None, vec![]),
         (0x6b, &[0x17, 1, 1, 1, 2, 1, 16], None, vec![]),
         (0x68, &[0x15, 1, 1, 1, 1, 20], None, vec![]),
     ];

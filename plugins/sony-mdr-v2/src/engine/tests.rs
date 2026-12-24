@@ -247,6 +247,33 @@ fn a_delayed_optional_read_keeps_the_session_and_observations_live() {
 }
 
 #[test]
+fn a_model_with_mode_changes_waits_for_a_late_noise_answer() {
+    const DUAL: [&[u8]; 2] = [&[0x69, 0x17, 1, 1, 1, 0, 20], &[0x67, 0x17, 1, 0, 0, 0, 20]];
+    for (profile, function, [push, answer]) in [
+        (Profile::Wh1000Xm6, 0x6d, [AMBIENT_PUSH, OFF]),
+        (Profile::Wh1000Xm5, 0x6b, DUAL),
+    ] {
+        let mut engine = SonyMdrV2::new(profile);
+        engine.phase = Phase::Ready;
+        engine.features = Features::from_table(profile, &[function, 0xff], false);
+        engine.read_noise(Read::Observe, &mut Vec::new());
+        // Without a deadline no other read takes the place of the first.
+        let ack = engine.step(Input::Received(&tandem::encode(ACK, 1, &[])));
+        assert_eq!(ack, [cancel(ACK_TIMER)]);
+        let pushed = engine.step(Input::Received(&tandem::encode(DATA, 1, push)));
+        assert_eq!(noise(&pushed).unwrap().current.as_deref(), Some("ambient"));
+        assert!(!accepts_modes(&pushed));
+        let late = engine.step(Input::Received(&tandem::encode(DATA, 0, answer)));
+        assert_eq!(noise(&late).unwrap().current.as_deref(), Some("off"));
+        assert!(accepts_modes(&late));
+        assert!(matches!(
+            engine.step(request()).first(),
+            Some(Effect::Send(_))
+        ));
+    }
+}
+
+#[test]
 fn an_unsettled_verification_is_retried_until_expiry() {
     let mut engine = probing_noise();
     engine.step(Input::Received(&tandem::encode(DATA, 0, OFF)));
@@ -280,23 +307,43 @@ fn a_listed_noise_function_without_a_decoder_stays_available_without_probes_or_c
 }
 
 #[test]
-fn a_noise_type_the_engine_cannot_write_is_read_only_on_a_verified_model_too() {
-    let mut engine = SonyMdrV2::new(Profile::Wh1000Xm6);
-    engine.phase = Phase::Ready;
-    engine.features = Features::from_table(Profile::Wh1000Xm6, &[0x6b, 0xff], false);
-    engine.read_noise(Read::Observe, &mut Vec::new());
-    engine.step(Input::Received(&tandem::encode(ACK, 1, &[])));
-    let reply = tandem::encode(DATA, 0, &[0x67, 0x17, 1, 1, 0, 0, 20]);
-    let effects = engine.step(Input::Received(&reply));
-    let noise = noise(&effects).unwrap();
-    assert_eq!(noise.current.as_deref(), Some("cancelling"));
-    assert_eq!(noise.options.len(), 3);
-    assert!(noise.options.iter().all(|o| o.write == WriteLevel::None));
-    let refused = Effect::Finish {
-        request: 23,
-        outcome: WriteOutcome::Unavailable,
-    };
-    assert_eq!(engine.step(request()), [refused]);
+fn each_model_accepts_mode_changes_through_its_own_report_type_alone() {
+    const DUAL: (u8, &[u8]) = (0x6b, &[0x67, 0x17, 1, 1, 0, 0, 20]);
+    const ADAPTIVE: (u8, &[u8]) = (0x6d, &[0x67, 0x19, 1, 1, 0, 0, 20, 0, 0]);
+    for (profile, (function, report), writable) in [
+        (Profile::Wh1000Xm6, ADAPTIVE, true),
+        (Profile::Wh1000Xm6, DUAL, false),
+        (Profile::Wh1000Xm5, DUAL, true),
+        (Profile::Wh1000Xm5, ADAPTIVE, false),
+        (Profile::Family, DUAL, false),
+        (Profile::Family, ADAPTIVE, false),
+    ] {
+        let mut engine = SonyMdrV2::new(profile);
+        engine.phase = Phase::Ready;
+        engine.features = Features::from_table(profile, &[function, 0xff], false);
+        engine.read_noise(Read::Observe, &mut Vec::new());
+        engine.step(Input::Received(&tandem::encode(ACK, 1, &[])));
+        let effects = engine.step(Input::Received(&tandem::encode(DATA, 0, report)));
+        let noise = noise(&effects).unwrap();
+        assert_eq!(noise.current.as_deref(), Some("cancelling"));
+        assert_eq!(noise.options.len(), 3);
+        assert_eq!(accepts_modes(&effects), writable);
+        let change = engine.step(request());
+        if writable {
+            // The change repeats the report with ambient sound selected.
+            let mut payload = report.to_vec();
+            (payload[0], payload[4]) = (0x68, 1);
+            let send = Effect::Send(tandem::encode(DATA, 1, &payload));
+            assert_eq!(change.first(), Some(&send));
+        } else {
+            assert!(noise.options.iter().all(|o| o.write == WriteLevel::None));
+            let refused = Effect::Finish {
+                request: 23,
+                outcome: WriteOutcome::Unavailable,
+            };
+            assert_eq!(change, [refused]);
+        }
+    }
 }
 
 #[test]

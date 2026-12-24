@@ -8,6 +8,11 @@ service_uuid = "956c7b26-d49a-4ba8-b03f-b17d393cb6e2"
 pnp = { source = "usb", vendor = 0x054c, product = 0x0f8a }
 
 [[model]]
+id = "wh-1000xm5"
+service_uuid = "956c7b26-d49a-4ba8-b03f-b17d393cb6e2"
+pnp = { source = "usb", vendor = 0x054c, product = 0x0df0 }
+
+[[model]]
 id = "wh-ch520"
 service_uuid = "956c7b26-d49a-4ba8-b03f-b17d393cb6e2"
 pnp = { source = "usb", vendor = 0x054c, product = 0x0ead }

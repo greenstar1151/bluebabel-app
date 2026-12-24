@@ -58,9 +58,11 @@ impl Mode {
 /// The settings of a settled noise report.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum NoiseSettings {
-    /// Type 0x19. A mode change writes these back as one block, including both adaptive
-    /// fields.
-    Block([u8; 8]),
+    /// Type 0x17: the settled state, on, selector, voice and level. A mode change writes the
+    /// whole block back with the type in front.
+    Dual([u8; 5]),
+    /// Type 0x19, written back the same way. Two adaptive fields follow those of 0x17.
+    Adaptive([u8; 7]),
     /// A type the engine reads and does not write.
     ReadOnly { mode: Mode, modes: &'static [Mode] },
 }
@@ -68,33 +70,41 @@ pub(crate) enum NoiseSettings {
 impl NoiseSettings {
     pub(crate) fn mode(self) -> Mode {
         match self {
-            Self::Block(body) => Mode::reported(body[2], body[3]),
+            Self::Dual([_, on, selector, ..]) | Self::Adaptive([_, on, selector, ..]) => {
+                Mode::reported(on, selector)
+            }
             Self::ReadOnly { mode, .. } => mode,
         }
     }
 
     fn modes(self) -> &'static [Mode] {
         match self {
-            Self::Block(_) => &Mode::ALL,
+            Self::Dual(_) | Self::Adaptive(_) => &Mode::ALL,
             Self::ReadOnly { modes, .. } => modes,
         }
     }
 
-    pub(crate) fn is_writable(self) -> bool {
-        matches!(self, Self::Block(_))
+    /// The type a mode change is written with, for a layout the engine can write.
+    pub(crate) fn written_kind(self) -> Option<u8> {
+        match self {
+            Self::Dual(_) => Some(0x17),
+            Self::Adaptive(_) => Some(0x19),
+            Self::ReadOnly { .. } => None,
+        }
     }
 
     pub(crate) fn set_payload(self, mode: Mode) -> Option<Vec<u8>> {
-        let Self::Block(mut body) = self else {
-            return None;
-        };
-        body[2] = u8::from(mode != Mode::Off);
+        let mut payload = vec![0x68, self.written_kind()?];
+        match &self {
+            Self::Dual(block) => payload.extend(block),
+            Self::Adaptive(block) => payload.extend(block),
+            Self::ReadOnly { .. } => return None,
+        }
+        payload[3] = u8::from(mode != Mode::Off);
         // The off setting retains the NC/ambient selector used when the effect is enabled.
         if mode != Mode::Off {
-            body[3] = u8::from(mode == Mode::Ambient);
+            payload[4] = u8::from(mode == Mode::Ambient);
         }
-        let mut payload = vec![0x68];
-        payload.extend(body);
         Some(payload)
     }
 }
@@ -144,7 +154,7 @@ pub(crate) enum Message<'a> {
     },
     /// The wear state on table 2. `None` is a state other than worn or removed.
     Wear(Option<PlacementState>),
-    /// Whether head gesture training is available, on table 1. The headset pushes it as
+    /// Whether head gesture training is available, on table 1. A WH-1000XM6 pushes it as
     /// it is put on or taken off, and pushes no wear state of its own.
     GestureTraining,
 }
@@ -260,8 +270,7 @@ fn noise_settings(kind: u8, report: &[u8]) -> Option<NoiseSettings> {
                 sensitivity,
             ],
         ) => {
-            return Some(NoiseSettings::Block([
-                kind,
+            return Some(NoiseSettings::Adaptive([
                 1,
                 on,
                 selector,
@@ -271,10 +280,21 @@ fn noise_settings(kind: u8, report: &[u8]) -> Option<NoiseSettings> {
                 sensitivity,
             ]));
         }
-        (0x17, &[1, on @ 0..=1, selector @ 0..=1, 0..=1, 0..=20])
+        (
+            0x17,
+            &[
+                1,
+                on @ 0..=1,
+                selector @ 0..=1,
+                voice @ 0..=1,
+                level @ 0..=20,
+            ],
+        ) => {
+            return Some(NoiseSettings::Dual([1, on, selector, voice, level]));
+        }
         // Between the selector and the voice setting, this type states the kind of noise
         // cancelling, which keeps its value in every mode.
-        | (0x15, &[1, on @ 0..=1, selector @ 0..=1, 0..=5, 0..=1, 0..=20]) => {
+        (0x15, &[1, on @ 0..=1, selector @ 0..=1, 0..=5, 0..=1, 0..=20]) => {
             (Mode::reported(on, selector), &Mode::ALL[..])
         }
         // This type belongs to models with ambient sound alone.
