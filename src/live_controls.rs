@@ -1214,13 +1214,13 @@ mod tests {
         let live = Live::new(Registry::new(&[]));
         let devices = [
             paired("Magic Keyboard", "KK", Some(0x002540)),
-            paired("WH-1000XM6", "XM", Some(0x240418)),
+            paired("Headphones", "HP", Some(0x240418)),
             paired("BLE Earbuds", "LE", None),
         ];
         let (audio, other) = partition_devices(&devices, &live, None);
         assert_eq!(
             audio.iter().map(|d| d.address.as_str()).collect::<Vec<_>>(),
-            ["XM"]
+            ["HP"]
         );
         assert_eq!(
             other.iter().map(|d| d.address.as_str()).collect::<Vec<_>>(),

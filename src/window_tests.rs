@@ -97,8 +97,8 @@ fn preview_window_renders_battery_and_noise_control_group(cx: &mut TestAppContex
 
     let snapshot = DeviceSnapshot {
         identity: Identity {
-            model_name: Some("Galaxy Buds4 Pro".into()),
-            firmware: Some("R640XXU0AZD2".into()),
+            model_name: Some("Earbuds".into()),
+            firmware: Some("1.0".into()),
         },
         battery: Battery {
             availability: Availability::Available,
