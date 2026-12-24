@@ -9,7 +9,6 @@ use bluebabel_ui::{
 };
 use gpui_kit::*;
 
-#[cfg(bluetooth)]
 use crate::CloseWindow;
 use crate::icons::{APP_ICON, Icon};
 use crate::licenses::Licenses;
@@ -467,7 +466,6 @@ impl Render for AboutView {
             .size_full()
             .text_color(cx.theme().palette().on_surface)
             .on_action(cx.listener(|view, _: &Back, window, cx| view.go_back(window, cx)));
-        #[cfg(bluetooth)]
         let root = root.on_action(|_: &CloseWindow, window, _| window.remove_window());
         window_frame::frame(root.child(page), window, cx)
     }

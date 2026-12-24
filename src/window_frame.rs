@@ -609,7 +609,7 @@ mod tests {
     }
 }
 
-#[cfg(all(bluetooth, test))]
+#[cfg(test)]
 mod render_tests {
     use gpui_kit::{
         AnyWindowHandle, AppContext as _, Bounds, Context, Decorations, InteractiveElement as _,

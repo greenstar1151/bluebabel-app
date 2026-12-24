@@ -179,7 +179,6 @@ impl Session {
         (identity || battery || noise || placement).then_some(&self.snapshot)
     }
 
-    #[cfg(bluetooth)]
     pub(crate) fn merge_publications(self, history: &mut DeviceSnapshot) {
         let publications = self.publications;
         let snapshot = self.into_snapshot();
