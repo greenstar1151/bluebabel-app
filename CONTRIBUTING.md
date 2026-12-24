@@ -8,7 +8,7 @@ Keep the specification, schema, examples and [conformance cases](spec/0.2/confor
 
 ## Contributing device evidence
 
-Raising a read-only model to full control requires a session in which a mode change takes effect and the device reports the result. The app offers no mode change for such a model, so the session needs a local build whose plugin accepts the change and reports write level `verified` for the options under test. The app has no opt-in for `experimental` options. On macOS and Windows, the app can [record a session](README.md#record-a-session) as a trace that replays through the plugin's engine.
+Raising a read-only model to full control requires a session in which a mode change takes effect and the device reports the result. The app offers no mode change for such a model, so the session needs a local build whose plugin accepts the change and reports write level `verified` for the options under test. The app has no opt-in for `experimental` options. The app can [record a session](README.md#record-a-session) as a trace that replays through the plugin's engine.
 
 With any evidence, state the model, firmware version, host platform, and how the observation was obtained. For a write, include the requested change and the device's subsequent report. Label synthetic traces and distinguish observed behavior from inference.
 
