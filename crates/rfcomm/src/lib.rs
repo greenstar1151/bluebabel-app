@@ -6,20 +6,25 @@
 //! events.
 //!
 //! On macOS the native handles belong to the main thread and require its run loop to
-//! run. On Windows every system call blocks, so a discovery and a channel each work on
-//! threads of their own and can be used from any thread.
+//! run. On Windows and Linux a discovery and a channel each work on threads of their own
+//! and can be used from any thread.
 
 use std::fmt;
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 use std::io;
 use uuid::Uuid;
 
+#[cfg(target_os = "linux")]
+mod linux;
 #[cfg(target_os = "macos")]
 mod macos;
-#[cfg(any(target_os = "windows", test))]
+#[cfg(any(not(target_os = "macos"), test))]
 mod sdp;
+#[cfg(any(target_os = "linux", test))]
+mod sdp_search;
 #[cfg(target_os = "windows")]
 mod windows;
+#[cfg(target_os = "linux")]
+pub use linux::{Channel, Discovery, bluetooth_authorization, paired_devices};
 #[cfg(target_os = "macos")]
 pub use macos::{Channel, Discovery, bluetooth_authorization, paired_devices};
 #[cfg(target_os = "windows")]
@@ -27,7 +32,8 @@ pub use windows::{Channel, Discovery, bluetooth_authorization, paired_devices};
 
 /// Whether the system lets this app use Bluetooth, read without prompting the user.
 ///
-/// Windows asks for no consent per app, so its backend always reports `Allowed`.
+/// Windows and Linux ask for no consent per app, so their backends always report
+/// `Allowed`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BluetoothAuthorization {
     NotDetermined,
@@ -75,8 +81,9 @@ pub enum DiscoverySource {
     #[default]
     Fresh,
     /// The service records the system has stored, read after a device that was reached
-    /// did not answer the query in time. Only the macOS backend reports it: Windows
+    /// did not answer the query in time. Only the macOS backend reports it. Windows
     /// gives the same failure for an absent device, and keeps stored records for it too.
+    /// On Linux an ordinary user cannot read the stored records.
     CachedAfterTimeout,
 }
 
@@ -101,7 +108,7 @@ pub enum ChannelEvent {
     Data(Vec<u8>),
     /// The preceding write completed and another chunk can be submitted.
     Writable,
-    /// Zero indicates an orderly disconnect. Other values carry the native error.
+    /// Zero is a disconnect without an error. Other values carry the native error.
     Closed(i32),
 }
 
@@ -125,19 +132,19 @@ impl fmt::Display for Error {
             Self::InvalidAddress => f.write_str("invalid Bluetooth device address"),
             Self::InvalidChannel => f.write_str("expected one usable RFCOMM channel"),
             Self::Unavailable => f.write_str("Bluetooth device or service unavailable"),
-            Self::Platform(code) => write!(f, "Bluetooth operation failed ({code:#010x})"),
-            Self::ConnectDevice(code) => {
-                write!(
-                    f,
-                    "Could not connect to the Bluetooth device ({code:#010x})"
-                )
+            Self::Platform(code) => {
+                write!(f, "Bluetooth operation failed ({})", NativeCode(*code))
             }
-            Self::ReadServices(code) => {
-                write!(
-                    f,
-                    "Could not read the device’s Bluetooth services ({code:#010x})"
-                )
-            }
+            Self::ConnectDevice(code) => write!(
+                f,
+                "Could not connect to the Bluetooth device ({})",
+                NativeCode(*code)
+            ),
+            Self::ReadServices(code) => write!(
+                f,
+                "Could not read the device’s Bluetooth services ({})",
+                NativeCode(*code)
+            ),
             Self::Closed => f.write_str("Bluetooth operation has ended"),
             Self::WouldBlock => f.write_str("RFCOMM channel is busy"),
         }
@@ -146,9 +153,21 @@ impl fmt::Display for Error {
 
 impl std::error::Error for Error {}
 
+/// A native error code in the notation the system documents it with.
+struct NativeCode(i32);
+
+impl fmt::Display for NativeCode {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        if cfg!(target_os = "linux") {
+            write!(f, "errno {}", self.0)
+        } else {
+            write!(f, "{:#010x}", self.0)
+        }
+    }
+}
+
 /// Reads an address written as six pairs of hexadecimal digits, all separated by colons
 /// or all by hyphens. The most significant byte comes first.
-#[cfg(any(target_os = "macos", target_os = "windows", test))]
 fn parse_address(address: &str) -> Result<[u8; 6], Error> {
     let bytes = address.as_bytes();
     if bytes.len() != 17 || !matches!(bytes[2], b':' | b'-') {
@@ -166,7 +185,6 @@ fn parse_address(address: &str) -> Result<[u8; 6], Error> {
     Ok(parsed)
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[derive(PartialEq, Eq)]
 enum ChannelState {
     Opening,
@@ -176,7 +194,6 @@ enum ChannelState {
 }
 
 /// What became of the bytes the caller last handed to a channel.
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 #[derive(Clone, Copy)]
 enum OutputState {
     Idle,
@@ -184,7 +201,6 @@ enum OutputState {
     Closed(i32),
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 impl OutputState {
     fn flush(self) -> io::Result<()> {
         match self {
@@ -196,7 +212,6 @@ impl OutputState {
     }
 }
 
-#[cfg(any(target_os = "macos", target_os = "windows"))]
 impl std::io::Write for Channel {
     fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
         Channel::write(self, buf).map_err(|e| match e {

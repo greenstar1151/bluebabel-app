@@ -10,9 +10,9 @@
 //! `services` and `open` connect to the device, which can move a headset's audio to
 //! this computer. `open` sends nothing and prints how many bytes arrive, not the bytes.
 //!
-//! The probe runs where the backend needs no run loop, which is Windows.
+//! The probe runs where the backend needs no run loop, which is Windows and Linux.
 
-#[cfg(target_os = "windows")]
+#[cfg(not(target_os = "macos"))]
 fn main() -> std::process::ExitCode {
     use std::process::ExitCode;
 
@@ -38,13 +38,13 @@ fn main() -> std::process::ExitCode {
     }
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "macos")]
 fn main() -> std::process::ExitCode {
-    eprintln!("the probe runs on Windows");
+    eprintln!("the probe runs on Windows and Linux");
     std::process::ExitCode::FAILURE
 }
 
-#[cfg(target_os = "windows")]
+#[cfg(not(target_os = "macos"))]
 mod probe {
     use std::thread::sleep;
     use std::time::{Duration, Instant};
