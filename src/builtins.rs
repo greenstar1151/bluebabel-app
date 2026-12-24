@@ -199,7 +199,7 @@ mod tests {
         let text = String::from_utf8(sink.0.lock().unwrap().clone()).unwrap();
         let trace = Trace::parse(&text).unwrap();
         assert_eq!(trace.header.plugin.id, "galaxy-buds");
-        assert_eq!(trace.header.model, "buds4-pro");
+        assert_eq!(trace.header.model, "family");
         assert!(text.contains(r#""input":{"type":"set_mode","#));
         assert!(text.contains(r#"{"type":"send","bytes":"fd04007800f081dd"}"#));
         assert!(text.ends_with(
@@ -207,7 +207,7 @@ mod tests {
         ));
         trace.replay(&registry).unwrap();
 
-        // An engine that would now answer the request differently no longer matches.
+        // A trace whose effects differ from those the engine returns does not replay.
         let changed = text.replace(r#""outcome":"confirmed""#, r#""outcome":"different""#);
         assert_ne!(changed, text);
         assert!(matches!(
@@ -217,7 +217,7 @@ mod tests {
     }
 
     #[test]
-    fn galaxy_profile_requires_its_service_and_typed_device_id() {
+    fn galaxy_profile_matches_every_product_with_its_service_and_typed_vendor() {
         use bluebabel_app::registry::{DiscoveredDevice, Pnp, PnpSource};
         let registry = Registry::new(PLUGINS);
         let mut device: DiscoveredDevice = toml::from_str(BUDS4_PRO.discovery).unwrap();
@@ -226,8 +226,12 @@ mod tests {
         };
         assert_eq!(
             (profile.plugin_id(), profile.model_id()),
-            ("galaxy-buds", "buds4-pro")
+            ("galaxy-buds", "family")
         );
+        assert!(matches!(
+            registry.select_retained(&device),
+            Selection::Matched(_)
+        ));
         let pnp = device.pnp.take().unwrap();
         assert!(matches!(registry.select(&device), Selection::NoMatch));
         device.pnp = Some(Pnp {
@@ -236,13 +240,61 @@ mod tests {
         });
         assert!(matches!(registry.select(&device), Selection::NoMatch));
         device.pnp = Some(Pnp {
-            product: pnp.product ^ 1,
+            vendor: pnp.vendor ^ 1,
             ..pnp
         });
         assert!(matches!(registry.select(&device), Selection::NoMatch));
+        device.pnp = Some(Pnp {
+            product: pnp.product ^ 1,
+            ..pnp
+        });
+        assert!(matches!(registry.select(&device), Selection::Matched(_)));
         device.pnp = Some(pnp);
         device.services.clear();
         assert!(matches!(registry.select(&device), Selection::NoMatch));
+    }
+
+    #[test]
+    fn an_mdr_product_profile_takes_precedence_over_the_family() {
+        use bluebabel_app::registry::{DiscoveredDevice, Pnp, PnpSource};
+        let registry = Registry::new(PLUGINS);
+        let mut device: DiscoveredDevice = toml::from_str(RECORDING.discovery).unwrap();
+        let pnp = device.pnp.unwrap();
+        for (fact, expected) in [
+            (pnp, Some("wh-1000xm6")),
+            (
+                Pnp {
+                    product: pnp.product ^ 1,
+                    ..pnp
+                },
+                Some("family-usb-id"),
+            ),
+            (
+                Pnp {
+                    source: PnpSource::Bluetooth,
+                    ..pnp
+                },
+                Some("family-bluetooth-id"),
+            ),
+            (
+                Pnp {
+                    vendor: pnp.vendor ^ 1,
+                    ..pnp
+                },
+                None,
+            ),
+        ] {
+            device.pnp = Some(fact);
+            let selected = match registry.select(&device) {
+                Selection::Matched(profile) => {
+                    assert_eq!(profile.plugin_id(), "sony-mdr-v2");
+                    Some(profile.model_id())
+                }
+                Selection::NoMatch => None,
+                _ => panic!("expected one profile at most"),
+            };
+            assert_eq!(selected, expected);
+        }
     }
 
     #[test]

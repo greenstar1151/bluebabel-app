@@ -9,9 +9,9 @@
 //! An engine depends only on its model ID and its ordered inputs, so [`Trace::replay`]
 //! can run a trace through a fresh engine and compare every effect list.
 //!
-//! A trace leaves out the device's address and display name. It holds every byte the
-//! engine exchanged with the device, and those bytes can carry identifiers the device
-//! reports, such as a serial number.
+//! The writer adds neither the device's address nor its display name. A trace holds every
+//! byte the engine exchanged with the device, and those bytes can carry identifiers the
+//! device reports, such as its address, name or serial number.
 
 use std::fmt;
 use std::fs::{File, OpenOptions};

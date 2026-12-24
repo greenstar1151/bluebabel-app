@@ -27,13 +27,22 @@ pub enum Phase {
     Ready,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum ConnectionOutcome {
     Closed(CloseReason),
     /// The engine ended the session and gave this reason.
     Ended(EndReason),
+    /// A completed service query matched no profile.
+    NoMatch,
     Failed(String),
     TimedOut,
+}
+
+impl ConnectionOutcome {
+    /// Whether no plugin can operate the device, so that another attempt ends the same.
+    pub fn is_unsupported(&self) -> bool {
+        matches!(self, Self::NoMatch | Self::Ended(EndReason::Unsupported))
+    }
 }
 
 impl fmt::Display for ConnectionOutcome {
@@ -46,7 +55,9 @@ impl fmt::Display for ConnectionOutcome {
             Self::Closed(CloseReason::IoError) => f.write_str("Connection lost"),
             Self::Closed(CloseReason::ReadyTimeout) => f.write_str("Connection timed out"),
             Self::Ended(EndReason::Unresponsive) => f.write_str("This device didn’t respond"),
-            Self::Ended(EndReason::Unsupported) => f.write_str("This device isn’t supported yet"),
+            Self::NoMatch | Self::Ended(EndReason::Unsupported) => {
+                f.write_str("This device isn’t supported yet")
+            }
             Self::Failed(message) => f.write_str(message),
             Self::TimedOut => f.write_str("Connection timed out"),
         }
@@ -113,6 +124,9 @@ pub struct Live {
     device: Option<PairedDevice>,
     stale_snapshots: HashMap<String, DeviceSnapshot>,
     connection_outcome: Option<ConnectionOutcome>,
+    /// The outcomes that another attempt would not change, by address. They outlast the
+    /// connection to another device.
+    unsupported: HashMap<String, ConnectionOutcome>,
     request: Option<ModeRequest>,
     mode_outcome: Option<RequestOutcome>,
     wait_sequence: u64,
@@ -128,6 +142,7 @@ impl Live {
             device: None,
             stale_snapshots: HashMap::new(),
             connection_outcome: None,
+            unsupported: HashMap::new(),
             request: None,
             mode_outcome: None,
             wait_sequence: 0,
@@ -189,10 +204,19 @@ impl Live {
         !is_live_current && self.stale_snapshots.contains_key(address)
     }
 
+    /// A connection to `device` that ended with `outcome`.
+    #[cfg(test)]
+    pub(crate) fn attempt(&mut self, device: &PairedDevice, outcome: ConnectionOutcome) {
+        self.select(device);
+        self.terminate(outcome);
+    }
+
     pub fn connection_outcome_for(&self, address: &str) -> Option<&ConnectionOutcome> {
-        (self.active_address() == Some(address))
-            .then_some(self.connection_outcome.as_ref())
-            .flatten()
+        if self.active_address() == Some(address) {
+            self.connection_outcome.as_ref()
+        } else {
+            self.unsupported.get(address)
+        }
     }
 
     pub fn pending_label(&self) -> Option<&str> {
@@ -231,11 +255,17 @@ impl Live {
         self.mode_outcome = None;
     }
 
-    pub fn connect(&mut self, device: &PairedDevice) {
+    /// Makes `device` the active one and forgets how its last connection ended.
+    fn select(&mut self, device: &PairedDevice) {
         self.disconnect();
+        self.unsupported.remove(&device.address);
         self.device = Some(device.clone());
         self.connection_outcome = None;
         self.mode_outcome = None;
+    }
+
+    pub fn connect(&mut self, device: &PairedDevice) {
+        self.select(device);
 
         let deadline = Instant::now() + CONNECT_TIMEOUT;
         match Discovery::start(&device.address) {
@@ -508,13 +538,19 @@ impl Live {
                 ConnectionOutcome::Closed(reason) => *reason,
                 ConnectionOutcome::Ended(_) => CloseReason::EngineEnd,
                 ConnectionOutcome::Failed(_) => CloseReason::IoError,
-                ConnectionOutcome::TimedOut => CloseReason::HostStop,
+                ConnectionOutcome::NoMatch | ConnectionOutcome::TimedOut => CloseReason::HostStop,
             };
             session.close(session.generation(), reason);
             drop(channel);
             self.remember_session(*session);
         }
         self.collect_mode_outcome();
+        if outcome.is_unsupported()
+            && let Some(device) = &self.device
+        {
+            self.unsupported
+                .insert(device.address.clone(), outcome.clone());
+        }
         self.connection_outcome = Some(outcome);
     }
 
@@ -591,9 +627,7 @@ fn select_profile<'a>(
 fn matched_profile(selection: Selection<'_>) -> Result<MatchedPlugin<'_>, ConnectionOutcome> {
     match selection {
         Selection::Matched(profile) => Ok(profile),
-        Selection::NoMatch => Err(ConnectionOutcome::Failed(
-            "This device isn’t supported yet".into(),
-        )),
+        Selection::NoMatch => Err(ConnectionOutcome::NoMatch),
         Selection::Ambiguous => Err(ConnectionOutcome::Failed(
             "Couldn’t identify this device".into(),
         )),
@@ -641,10 +675,13 @@ pnp = { source = "usb", vendor = 0x1234, product = 0x5678 }
         discovery.services.push((SERVICE, 8));
         assert!(select_channel(&registry, &discovery).is_err());
         discovery.services.pop();
-        discovery.pnp = Some((0x0001, 0x1234, 0x5678));
-        assert!(select_channel(&registry, &discovery).is_err());
-        discovery.pnp = None;
-        assert!(select_channel(&registry, &discovery).is_err());
+        for pnp in [Some((0x0001, 0x1234, 0x5678)), None] {
+            discovery.pnp = pnp;
+            assert_eq!(
+                select_channel(&registry, &discovery).unwrap_err(),
+                ConnectionOutcome::NoMatch
+            );
+        }
     }
 
     #[test]
@@ -696,19 +733,50 @@ service_uuid = "234d4b93-033e-4d3c-a8d9-cfc629f688e1"
             (
                 ConnectionOutcome::Ended(EndReason::Unresponsive),
                 "This device didn’t respond",
+                false,
             ),
             (
                 ConnectionOutcome::Ended(EndReason::Unsupported),
                 "This device isn’t supported yet",
+                true,
             ),
             (
                 ConnectionOutcome::Closed(CloseReason::ReadyTimeout),
                 "Connection timed out",
+                false,
             ),
         ];
-        for (outcome, text) in described {
+        for (outcome, text, unsupported) in described {
             assert_eq!(outcome.to_string(), text);
+            assert_eq!(outcome.is_unsupported(), unsupported);
         }
+    }
+
+    #[test]
+    fn a_device_known_as_unsupported_stays_so_until_it_is_tried_again() {
+        let [first, second] = ["first", "second"].map(|address| PairedDevice {
+            name: "Headset".into(),
+            address: address.into(),
+            class_of_device: None,
+        });
+        let mut live = Live::new(Registry::new(&[]));
+        live.attempt(&first, ConnectionOutcome::NoMatch);
+        live.attempt(&second, ConnectionOutcome::TimedOut);
+        assert_eq!(
+            live.connection_outcome_for("first"),
+            Some(&ConnectionOutcome::NoMatch)
+        );
+        assert_eq!(
+            live.connection_outcome_for("second"),
+            Some(&ConnectionOutcome::TimedOut)
+        );
+
+        // Another attempt decides anew, and other outcomes last as long as the device is
+        // the active one.
+        live.attempt(&first, ConnectionOutcome::TimedOut);
+        assert_eq!(live.connection_outcome_for("second"), None);
+        live.attempt(&second, ConnectionOutcome::TimedOut);
+        assert_eq!(live.connection_outcome_for("first"), None);
     }
 
     #[test]

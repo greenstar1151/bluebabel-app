@@ -566,10 +566,11 @@ impl DeviceView {
         let paired = devices.paired()?.as_ref().ok()?;
         let device = selected_device(paired, self.selected_address.as_deref())?.clone();
         let address = device.address.as_str();
+        let phase = live.phase_for(address);
         Some(Selected {
             label: paired_label_map(paired).remove(address).unwrap_or_default(),
-            phase: live.phase_for(address),
-            snapshot: live.snapshot_for(address).cloned(),
+            phase,
+            snapshot: shown_snapshot(phase, live.snapshot_for(address)),
             stale: live.snapshot_is_stale_for(address),
             other_connected: live
                 .active_address()
@@ -577,7 +578,10 @@ impl DeviceView {
             error: live
                 .connection_outcome_for(address)
                 .filter(|outcome| is_error_outcome(outcome))
-                .map(ToString::to_string),
+                .map(|outcome| Failure {
+                    message: outcome.to_string(),
+                    unsupported: outcome.is_unsupported(),
+                }),
             device,
         })
     }
@@ -636,26 +640,33 @@ impl DeviceView {
                     .child(Text::body(phase_text).muted()),
             );
         } else {
-            column = column.child(
-                Surface::new()
-                    .flex()
-                    .flex_col()
-                    .gap(theme.space(Space::ExtraSmall))
-                    .children(self.render_connect_prompt(&selected.device)),
-            );
+            let prompt = self.render_connect_prompt(&selected);
+            if !prompt.is_empty() {
+                column = column.child(
+                    Surface::new()
+                        .flex()
+                        .flex_col()
+                        .gap(theme.space(Space::ExtraSmall))
+                        .children(prompt),
+                );
+            }
         }
 
         column.into_any_element()
     }
 
-    /// What connecting to a device that has shown nothing yet would bring.
-    pub(super) fn render_connect_prompt(&self, device: &PairedDevice) -> Vec<Text> {
-        let mut lines = vec![
-            Text::body("Connect to view battery and noise control.")
-                .muted()
-                .wrap(),
-        ];
-        if !device.is_audio_device() {
+    /// What connecting to a device that has shown nothing yet would bring. A device the
+    /// app does not support gets no such promise.
+    pub(super) fn render_connect_prompt(&self, selected: &Selected) -> Vec<Text> {
+        let mut lines = Vec::new();
+        if !selected.is_unsupported() {
+            lines.push(
+                Text::body("Connect to view battery and noise control.")
+                    .muted()
+                    .wrap(),
+            );
+        }
+        if !selected.device.is_audio_device() {
             lines.push(Text::label("Not listed as an audio device.").muted().wrap());
         }
         lines
@@ -744,7 +755,7 @@ impl DeviceView {
             Phase::Idle => {
                 let button_label = if other_connected {
                     "Switch & Connect"
-                } else if selected.error.is_some() {
+                } else if selected.error.is_some() && !selected.is_unsupported() {
                     "Retry"
                 } else {
                     "Connect"
@@ -776,7 +787,8 @@ impl DeviceView {
             status_row.into_any_element()
         };
 
-        let error_callout = selected.error.clone().map(|message| {
+        let error = selected.error.as_ref();
+        let error_callout = error.map(|failure| {
             Surface::raised()
                 .flex()
                 .items_center()
@@ -784,7 +796,7 @@ impl DeviceView {
                 .child(Icon::Alert.render(16., palette.error))
                 .child(
                     div().flex_1().min_w_0().child(
-                        Text::body(message)
+                        Text::body(failure.message.clone())
                             .id("connection-outcome")
                             .color(palette.error)
                             .wrap(),
@@ -1000,7 +1012,13 @@ pub(super) struct Selected {
     /// Another device holds the session.
     pub(super) other_connected: bool,
     /// Why the last connection to the device ended, when it ended in a failure.
-    pub(super) error: Option<String>,
+    pub(super) error: Option<Failure>,
+}
+
+/// A connection that failed, in the user's words.
+pub(super) struct Failure {
+    pub(super) message: String,
+    unsupported: bool,
 }
 
 impl Selected {
@@ -1009,6 +1027,12 @@ impl Selected {
             self.phase,
             Phase::Discovering | Phase::Opening | Phase::Initializing
         )
+    }
+
+    fn is_unsupported(&self) -> bool {
+        self.error
+            .as_ref()
+            .is_some_and(|failure| failure.unsupported)
     }
 }
 
@@ -1032,15 +1056,19 @@ fn phase_detail_label(phase: Phase) -> &'static str {
     }
 }
 
+/// What a device's page shows of its state. A session can be ready before the device has
+/// reported any, and then the page awaits every reading.
+fn shown_snapshot(phase: Phase, known: Option<&DeviceSnapshot>) -> Option<DeviceSnapshot> {
+    known
+        .cloned()
+        .or_else(|| (phase == Phase::Ready).then(DeviceSnapshot::default))
+}
+
+/// Every outcome is an error except a connection that was closed as it should be.
 fn is_error_outcome(outcome: &ConnectionOutcome) -> bool {
-    matches!(
+    !matches!(
         outcome,
-        ConnectionOutcome::Failed(_)
-            | ConnectionOutcome::TimedOut
-            | ConnectionOutcome::Ended(_)
-            | ConnectionOutcome::Closed(
-                CloseReason::EngineEnd | CloseReason::IoError | CloseReason::ReadyTimeout
-            )
+        ConnectionOutcome::Closed(CloseReason::HostStop | CloseReason::Disconnected)
     )
 }
 
@@ -1131,9 +1159,13 @@ fn mode_error_label(error: RequestError) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use super::{PairedDevice, paired_label_map, partition_devices, preserve_selection};
-    use crate::live::Live;
+    use super::{
+        PairedDevice, paired_label_map, partition_devices, preserve_selection, shown_snapshot,
+    };
+    use crate::DeviceSnapshot;
+    use crate::live::{Live, Phase};
     use crate::registry::Registry;
+    use bluebabel_device_contract::Battery;
 
     fn paired(name: &str, address: &str, cod: Option<u32>) -> PairedDevice {
         PairedDevice {
@@ -1141,6 +1173,25 @@ mod tests {
             address: address.into(),
             class_of_device: cod,
         }
+    }
+
+    #[test]
+    fn a_ready_session_without_a_report_awaits_the_readings() {
+        for phase in [
+            Phase::Idle,
+            Phase::Discovering,
+            Phase::Opening,
+            Phase::Initializing,
+        ] {
+            assert!(shown_snapshot(phase, None).is_none());
+        }
+        let awaiting = shown_snapshot(Phase::Ready, None).unwrap();
+        assert_eq!(awaiting.battery, Battery::default());
+
+        let mut known = DeviceSnapshot::default();
+        known.identity.model_name = Some("Headset".into());
+        let shown = shown_snapshot(Phase::Ready, Some(&known)).unwrap();
+        assert_eq!(shown.identity, known.identity);
     }
 
     #[test]
@@ -1163,13 +1214,13 @@ mod tests {
         let live = Live::new(Registry::new(&[]));
         let devices = [
             paired("Magic Keyboard", "KK", Some(0x002540)),
-            paired("WH-1000XM6", "XM", Some(0x240418)),
+            paired("Headphones", "HP", Some(0x240418)),
             paired("BLE Earbuds", "LE", None),
         ];
         let (audio, other) = partition_devices(&devices, &live, None);
         assert_eq!(
             audio.iter().map(|d| d.address.as_str()).collect::<Vec<_>>(),
-            ["XM"]
+            ["HP"]
         );
         assert_eq!(
             other.iter().map(|d| d.address.as_str()).collect::<Vec<_>>(),

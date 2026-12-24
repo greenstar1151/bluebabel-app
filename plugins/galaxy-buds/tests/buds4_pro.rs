@@ -4,10 +4,10 @@ use bluebabel_device_contract::{
 };
 use bluebabel_galaxy_buds::create_engine;
 
-const RECORDING: &str = include_str!("../fixtures/buds4-pro-status.txt");
+const FIXTURE: &str = include_str!("../fixtures/buds4-pro-status.txt");
 
-fn recorded_frames() -> Vec<Vec<u8>> {
-    RECORDING
+fn fixture_frames() -> Vec<Vec<u8>> {
+    FIXTURE
         .lines()
         .map(str::trim)
         .filter(|line| !line.is_empty() && !line.starts_with('#'))
@@ -28,12 +28,12 @@ fn decode_hex(hex: &str) -> Vec<u8> {
 }
 
 #[test]
-fn recorded_extended_status_reports_readings_and_becomes_ready_across_chunk_sizes() {
-    let stream: Vec<u8> = recorded_frames().into_iter().flatten().collect();
+fn an_extended_status_reports_readings_and_becomes_ready_across_chunk_sizes() {
+    let stream: Vec<u8> = fixture_frames().into_iter().flatten().collect();
     assert!(!stream.is_empty());
 
     for chunk_size in [1, 2, 3, 7, stream.len()] {
-        let mut engine = create_engine("buds4-pro").unwrap();
+        let mut engine = create_engine("family").unwrap();
         let opened = engine.step(Input::Opened);
         let [
             Effect::Arm {
@@ -110,9 +110,9 @@ fn recorded_extended_status_reports_readings_and_becomes_ready_across_chunk_size
 }
 
 #[test]
-fn mode_write_after_recorded_status_sends_expected_bytes_and_confirms() {
-    let stream: Vec<u8> = recorded_frames().into_iter().flatten().collect();
-    let mut engine = create_engine("buds4-pro").unwrap();
+fn mode_write_after_an_extended_status_sends_expected_bytes_and_confirms() {
+    let stream: Vec<u8> = fixture_frames().into_iter().flatten().collect();
+    let mut engine = create_engine("family").unwrap();
     engine.step(Input::Opened);
     engine.step(Input::Received(&stream));
 
@@ -125,8 +125,8 @@ fn mode_write_after_recorded_status_sends_expected_bytes_and_confirms() {
         [Effect::Send(decode_hex("fd04007800f081dd"))]
     );
 
-    // Real 0x77 mode update frame reporting Off (0x00) with both earbuds worn (0x11).
-    // The sanitized status carries no placement, so this frame is the first to state it.
+    // A 0x77 mode notification reporting Off (0x00) with both earbuds worn (0x11). The status
+    // fixture carries no placement, so this frame is the first to state it.
     let update = decode_hex("fd0a0077001101000d0d014da6dd");
     let effects = engine.step(Input::Received(&update));
     let [
@@ -163,7 +163,7 @@ fn mode_write_after_recorded_status_sends_expected_bytes_and_confirms() {
         }),
         [Effect::Send(decode_hex("fd04007801d191dd"))]
     );
-    // Real 0x77 mode update frame with header flags 0x4000 reporting Cancelling (0x01).
+    // A 0x77 mode notification with header flags 0x4000 reporting Cancelling (0x01).
     let update = decode_hex("fd0a4077011101000d0d012c1edd");
     let effects = engine.step(Input::Received(&update));
     let [

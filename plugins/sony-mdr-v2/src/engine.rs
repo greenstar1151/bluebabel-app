@@ -1,8 +1,8 @@
 use super::tandem::{self, ACK, DATA, DATA2, Decoder, Frame};
 use crate::mdr::{self, Message, Mode, NoiseSettings};
 use bluebabel_device_contract::{
-    Availability, Battery, Component, Effect, EndReason, Engine, Identity, Input, Placement,
-    PlacementReading, PlacementState, Section, WriteOutcome,
+    Availability, Battery, BatteryReading, Component, Effect, EndReason, Engine, Identity, Input,
+    Placement, PlacementReading, PlacementState, Section, WriteOutcome,
 };
 use std::collections::VecDeque;
 
@@ -21,6 +21,37 @@ const RETRY_MS: u32 = 250;
 const MAX_SETTLE_READS: u8 = 20;
 const WEAR_RECHECK_MS: u32 = 1_000;
 const WEAR_GET: (u8, [u8; 2]) = (DATA2, [0xf2, 0x00]);
+
+/// Table 1 functions that report battery levels, each with the type of its reports. The
+/// rows are the headset, the earbuds and the case. The engine asks for the first function
+/// of each row that the headset lists.
+const BATTERIES: [[(u8, u8); 2]; 3] = [
+    [(0x20, 0x00), (0x28, 0x08)],
+    [(0x21, 0x01), (0x29, 0x09)],
+    [(0x22, 0x02), (0x2a, 0x0a)],
+];
+/// Table 1 functions for a noise mode, each with the type of its reports.
+const NOISE: [(u8, u8); 4] = [(0x6d, 0x19), (0x6b, 0x17), (0x68, 0x15), (0x67, 0x22)];
+/// Table 1 functions for a noise mode whose reports the engine does not decode.
+const OTHER_NOISE: [u8; 8] = [0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x6a, 0x6c];
+
+/// How far the engine supports the selected model.
+#[derive(Clone, Copy, PartialEq)]
+pub(crate) enum Profile {
+    /// Full control: every query, and mode changes.
+    Wh1000Xm6,
+    /// Any other model. The engine reads the features the headset lists and changes
+    /// nothing.
+    Family,
+    /// A model that has no noise control and yet answers a noise query with a state.
+    WithoutNoiseControl,
+}
+
+impl Profile {
+    fn is_verified(self) -> bool {
+        self == Self::Wh1000Xm6
+    }
+}
 
 #[derive(Clone, Copy, PartialEq)]
 enum Phase {
@@ -41,17 +72,6 @@ enum Layout {
 }
 
 impl Layout {
-    fn discover(entries: &[[u8; 2]], known: &[(u8, u8)], other: &[u8]) -> Self {
-        let has = |id| entries.iter().any(|pair| pair[0] == id);
-        if let Some((_, layout)) = known.iter().find(|(id, _)| has(*id)) {
-            Self::Known(*layout)
-        } else if other.iter().copied().any(has) {
-            Self::Unhandled
-        } else {
-            Self::Absent
-        }
-    }
-
     fn kind(self) -> Option<u8> {
         match self {
             Self::Known(kind) => Some(kind),
@@ -69,23 +89,40 @@ impl Layout {
 
 #[derive(Default)]
 struct Features {
-    battery: Layout,
+    /// The report type to ask for in each row of `BATTERIES`.
+    batteries: [Option<u8>; 3],
     codec: bool,
     noise: Layout,
     wear: bool,
 }
 
 impl Features {
-    fn from_table(entries: &[u8], second_table: bool) -> Self {
+    /// Takes a feature from the function list alone. Headsets answer some queries for
+    /// functions they do not list, with a state that is not theirs.
+    fn from_table(profile: Profile, entries: &[u8], second_table: bool) -> Self {
         let (entries, _) = entries.as_chunks::<2>();
+        let lists = |id| entries.iter().any(|pair| pair[0] == id);
+        let listed = |known: &[(u8, u8)]| {
+            let function = known.iter().find(|(id, _)| lists(*id));
+            function.map(|(_, kind)| *kind)
+        };
+        let verified = profile.is_verified();
         Self {
-            battery: Layout::discover(entries, &[(0x20, 0), (0x28, 8)], &[0x21, 0x22, 0x29, 0x2a]),
-            codec: entries.iter().any(|pair| pair[0] == 0x12),
-            noise: Layout::discover(entries, &[(0x6d, 0x19)], &[0x67, 0x68, 0x6b]),
+            batteries: BATTERIES.map(|row| listed(&row)),
+            codec: verified && lists(0x12),
+            noise: if profile == Profile::WithoutNoiseControl {
+                Layout::Absent
+            } else if let Some(kind) = listed(&NOISE) {
+                Layout::Known(kind)
+            } else if OTHER_NOISE.into_iter().any(lists) {
+                Layout::Unhandled
+            } else {
+                Layout::Absent
+            },
             // The headset does not list the wear state itself, function f0 on table 2. It
             // lists playback control by wearing, which needs the same sensor, and answers
-            // the query.
-            wear: second_table && entries.iter().any(|pair| pair[0] == 0xf1),
+            // the query. Other models are not asked.
+            wear: verified && second_table && lists(0xf1),
         }
     }
 }
@@ -128,6 +165,7 @@ struct Write {
 
 /// One MDR V2 session on an ordered RFCOMM stream.
 pub struct SonyMdrV2 {
+    profile: Profile,
     phase: Phase,
     decoder: Decoder,
     last_received: Option<Frame>,
@@ -136,6 +174,8 @@ pub struct SonyMdrV2 {
     queries: VecDeque<(u8, [u8; 2])>,
     identity: Identity,
     features: Features,
+    /// The latest readings for each row of `BATTERIES`.
+    battery: [Vec<BatteryReading>; 3],
     /// The last settled settings. They stay on display during a transition.
     settings: Option<NoiseSettings>,
     /// The latest noise report came from a transition or could not be read.
@@ -150,8 +190,9 @@ pub struct SonyMdrV2 {
 }
 
 impl SonyMdrV2 {
-    pub(crate) fn new() -> Self {
+    pub(crate) fn new(profile: Profile) -> Self {
         Self {
+            profile,
             phase: Phase::Idle,
             decoder: Decoder::default(),
             last_received: None,
@@ -160,6 +201,7 @@ impl SonyMdrV2 {
             queries: VecDeque::new(),
             identity: Identity::default(),
             features: Features::default(),
+            battery: Default::default(),
             settings: None,
             unsettled: false,
             refresh_needed: false,
@@ -186,8 +228,11 @@ impl SonyMdrV2 {
 
     fn read_noise(&mut self, read: Read, out: &mut Vec<Effect>) {
         debug_assert!(self.read.is_none());
+        let Some(kind) = self.features.noise.kind() else {
+            return;
+        };
         self.read = Some(read);
-        self.send(DATA, &[0x66, 0x19], Purpose::NoiseRead(read), out);
+        self.send(DATA, &[0x66, kind], Purpose::NoiseRead(read), out);
     }
 
     fn pump(&mut self, out: &mut Vec<Effect>) {
@@ -211,17 +256,13 @@ impl SonyMdrV2 {
         let Some(write) = self.write else { return };
         match write.stage {
             WriteStage::Queued => {
-                if let Some(settings) = self.settings.filter(|_| !self.unsettled) {
+                let settings = self.settings.filter(|_| !self.unsettled);
+                if let Some(payload) = settings.and_then(|s| s.set_payload(write.target)) {
                     self.write = Some(Write {
                         stage: WriteStage::Sent,
                         ..write
                     });
-                    self.send(
-                        DATA,
-                        &settings.set_payload(write.target),
-                        Purpose::Set(write.id),
-                        out,
-                    );
+                    self.send(DATA, &payload, Purpose::Set(write.id), out);
                 } else {
                     self.write = None;
                     out.push(Effect::Finish {
@@ -254,6 +295,13 @@ impl SonyMdrV2 {
             && write.id == id
         {
             write.stage = WriteStage::NeedsRead;
+        }
+        // A model that is only read can leave a query unanswered.
+        if flight.purpose == Purpose::NoiseRead(Read::Observe)
+            && self.read == Some(Read::Observe)
+            && !self.profile.is_verified()
+        {
+            out.push(arm(READ_DRAIN, REPLY_MS));
         }
         self.pump(out);
     }
@@ -310,6 +358,16 @@ impl SonyMdrV2 {
             READ_DRAIN if matches!(self.read, Some(Read::Verify(id)) if self.write.is_none_or(|w| w.id != id)) => {
                 self.end(EndReason::Unresponsive, out)
             }
+            READ_DRAIN if self.read == Some(Read::Observe) => {
+                if self.settings.is_some() && !self.unsettled {
+                    // A notification stated the mode in the meantime.
+                    self.read = None;
+                } else {
+                    self.settings = None;
+                    self.noise_report(None, true, out);
+                }
+                self.pump(out);
+            }
             READ_RETRY => {
                 if let Some(write) = &mut self.write
                     && write.stage == WriteStage::WaitingToRetry
@@ -346,7 +404,7 @@ impl SonyMdrV2 {
     fn ready(&mut self, out: &mut Vec<Effect>) {
         self.phase = Phase::Ready;
         out.push(cancel(HANDSHAKE));
-        if let Some(kind) = self.features.battery.kind() {
+        for kind in self.features.batteries.into_iter().flatten() {
             self.queries.push_back((DATA, [0x22, kind]));
         }
         if self.features.codec {
@@ -357,16 +415,26 @@ impl SonyMdrV2 {
         // during the handshake has already sent its sign, so the state is read twice.
         self.wear_may_have_changed(out);
         self.refresh_needed = self.features.noise.kind().is_some();
-        out.push(Effect::Publish(Section::Battery(Battery {
-            availability: self.features.battery.availability(),
-            readings: Vec::new(),
-        })));
+        self.publish_battery(out);
         self.publish_noise(out);
         out.push(Effect::Ready);
     }
 
+    /// Publishes the readings of every row, because each publication replaces the section.
+    fn publish_battery(&self, out: &mut Vec<Effect>) {
+        out.push(Effect::Publish(Section::Battery(Battery {
+            availability: if self.features.batteries.iter().any(Option::is_some) {
+                Availability::Available
+            } else {
+                Availability::Unsupported
+            },
+            readings: self.battery.concat(),
+        })));
+    }
+
     fn writable_base(&self) -> bool {
-        self.settings.is_some()
+        self.profile.is_verified()
+            && self.settings.is_some_and(NoiseSettings::is_writable)
             && !self.unsettled
             && !self.refresh_needed
             && self.read != Some(Read::Observe)
@@ -460,7 +528,7 @@ impl SonyMdrV2 {
     }
 
     fn finish_read(&mut self, read: Read, settings: Option<NoiseSettings>, out: &mut Vec<Effect>) {
-        if matches!(read, Read::Verify(_)) {
+        if matches!(read, Read::Verify(_)) || !self.profile.is_verified() {
             out.push(cancel(READ_DRAIN));
         }
         self.stop_retransmitting(Purpose::NoiseRead(read), out);
@@ -501,13 +569,18 @@ impl SonyMdrV2 {
                     table2,
                 },
             ) if self.phase == Phase::Protocol => {
+                let verified = self.profile.is_verified();
                 self.phase = Phase::Support {
-                    second_table: table2,
+                    second_table: table2 && verified,
                 };
-                self.queries.extend(
-                    [[0x02, 0], [0x04, 2], [0x04, 1], [0x04, 3], [0x06, 0]]
-                        .map(|payload| (DATA, payload)),
-                );
+                let queries: &[[u8; 2]] = if verified {
+                    &[[0x02, 0], [0x04, 2], [0x04, 1], [0x04, 3], [0x06, 0]]
+                } else {
+                    // The firmware, the model name and the function list.
+                    &[[0x04, 2], [0x04, 1], [0x06, 0]]
+                };
+                self.queries
+                    .extend(queries.iter().map(|payload| (DATA, *payload)));
                 out.push(arm(HANDSHAKE, REPLY_MS));
             }
             (DATA, Message::UnsupportedProtocol | Message::Protocol { table1: false, .. })
@@ -517,7 +590,7 @@ impl SonyMdrV2 {
             }
             (DATA, Message::Support(entries)) => {
                 if let Phase::Support { second_table } = self.phase {
-                    self.features = Features::from_table(entries, second_table);
+                    self.features = Features::from_table(self.profile, entries, second_table);
                     if second_table {
                         self.phase = Phase::SecondTable;
                         self.queries.push_back((DATA2, [0x06, 0]));
@@ -536,24 +609,23 @@ impl SonyMdrV2 {
                 self.identity.firmware = Some(firmware.to_owned());
                 out.push(Effect::Publish(Section::Identity(self.identity.clone())));
             }
-            (DATA, Message::Battery { kind, reading })
-                if self.phase == Phase::Ready && Some(kind) == self.features.battery.kind() =>
-            {
-                out.push(Effect::Publish(Section::Battery(Battery {
-                    availability: Availability::Available,
-                    readings: vec![reading],
-                })));
+            (DATA, Message::Battery { kind, readings }) if self.phase == Phase::Ready => {
+                let asked = self.features.batteries;
+                if let Some(row) = asked.iter().position(|asked| *asked == Some(kind)) {
+                    self.battery[row] = readings;
+                    self.publish_battery(out);
+                }
             }
-            (DATA, Message::Noise { settings, reply })
-                if self.phase == Phase::Ready && self.features.noise.kind().is_some() =>
-            {
-                self.noise_report(Some(settings), reply, out);
-            }
-            (DATA, Message::UnsettledNoise { reply })
-                if self.phase == Phase::Ready && self.features.noise.kind().is_some() =>
-            {
-                self.noise_report(None, reply, out);
-                if !reply {
+            (
+                DATA,
+                Message::Noise {
+                    kind,
+                    reply,
+                    settings,
+                },
+            ) if self.phase == Phase::Ready && Some(kind) == self.features.noise.kind() => {
+                self.noise_report(settings, reply, out);
+                if settings.is_none() && !reply {
                     self.wear_may_have_changed(out);
                 }
             }

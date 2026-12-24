@@ -1,5 +1,6 @@
-# Sanitized extended status (0x61) derived from a Galaxy Buds4 Pro observation.
-# The 14-byte payload preserves the revision, earbud levels, case sentinel, and noise mode.
-# Other fields are zeroed, the optional tail is omitted, and the length and CRC are recomputed.
+# An extended status report (0x61) of Galaxy Buds4 Pro, firmware R640XXU0AZD2.
+# The 18-byte payload preserves the revision, earbud levels, case sentinel, noise mode, and
+# the model identifiers of both earbuds. Other fields are zeroed, the optional tail is
+# omitted, and the length and CRC are recomputed.
 # Left 85%, right 70%, case absent, noise cancelling active.
-fd1100610400554600000000000000000100e586dd
+fd150061040055460000000000000000010067016701330cdd

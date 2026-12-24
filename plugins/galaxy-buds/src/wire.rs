@@ -118,7 +118,7 @@ mod tests {
     }
 
     #[test]
-    fn host_frames_match_published_noise_control_and_debug_bytes() {
+    fn encodes_noise_control_and_debug_requests() {
         assert_eq!(
             encode(0x78, &[0]),
             [0xfd, 0x04, 0x00, 0x78, 0x00, 0xf0, 0x81, 0xdd]

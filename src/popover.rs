@@ -209,13 +209,16 @@ impl DeviceView {
         let Some(snapshot) = selected.snapshot.as_ref() else {
             // The header already shows a connection in progress.
             if !selected.is_connecting() {
-                column = column.child(
-                    div()
-                        .flex()
-                        .flex_col()
-                        .gap(theme.space(Space::ExtraSmall))
-                        .children(self.render_connect_prompt(&selected.device)),
-                );
+                let prompt = self.render_connect_prompt(selected);
+                if !prompt.is_empty() {
+                    column = column.child(
+                        div()
+                            .flex()
+                            .flex_col()
+                            .gap(theme.space(Space::ExtraSmall))
+                            .children(prompt),
+                    );
+                }
             }
             return column;
         };
@@ -251,7 +254,7 @@ impl DeviceView {
                 section(
                     "Battery",
                     "battery-heading",
-                    self.render_battery_stale_mark(stale, cx),
+                    self.render_battery_stale_mark(snapshot, stale, cx),
                     cx,
                 )
                 .child(self.render_battery_meters(snapshot, stale, cx)),

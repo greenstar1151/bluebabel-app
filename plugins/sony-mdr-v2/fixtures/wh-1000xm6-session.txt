@@ -1,6 +1,7 @@
-# Device-to-host Tandem frames from one read-only session with a worn WH-1000XM6, firmware 3.1.5.
-# The capability frame carried the headset's Bluetooth address; it is replaced by AA:BB:CC:DD:EE:FF
-# and its checksum recomputed. One frame per line, in arrival order. The last two frames answer
+# Device-to-host Tandem frames of a session without mode changes with a worn WH-1000XM6,
+# firmware 3.1.5.
+# AA:BB:CC:DD:EE:FF stands in for the Bluetooth address in the capability frame, with the
+# checksum recomputed. One frame per line, in arrival order. The last two frames answer
 # the second wear read, which the engine sends when its recheck timer fires.
 3e010100000000023c
 3e0c010000000801000300303200007b3c

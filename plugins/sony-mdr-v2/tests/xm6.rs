@@ -214,8 +214,7 @@ fn assert_pending(effects: &[Effect]) {
 }
 
 #[test]
-fn recorded_ambient_notification_and_off_readback_settle_as_different() {
-    // The GET was a later manual refresh. Replay its reply against the automatic GET.
+fn an_ambient_notification_and_an_off_readback_settle_as_different() {
     assert_conflicting_mode_reports(
         "ambient",
         "3e0c0000000009671901000100140000ab3c",
@@ -225,8 +224,7 @@ fn recorded_ambient_notification_and_off_readback_settle_as_different() {
 }
 
 #[test]
-fn recorded_cancelling_notification_and_immediate_off_readback_settle_as_different() {
-    // The driver issued the GET as soon as it received the SET acknowledgment.
+fn a_cancelling_notification_and_an_off_readback_settle_as_different() {
     assert_conflicting_mode_reports(
         "cancelling",
         "3e0c0000000009671901000000140000aa3c",
@@ -241,7 +239,7 @@ fn assert_conflicting_mode_reports(
     expected_set: &str,
     ack_and_notification: &str,
 ) {
-    // The exchange starts at the last settings report before the write.
+    // A settled report of the off state supplies the settings that the write is based on.
     let mut engine = connected();
     let before = receive(&mut engine, off_report);
     assert_eq!(noise(&before).unwrap().current.as_deref(), Some("off"));
@@ -279,7 +277,7 @@ fn assert_conflicting_mode_reports(
     assert_eq!(results.next(), None);
 }
 
-// The remaining tests supply synthetic events after the recorded read-only session.
+// The remaining tests supply synthetic events after the recorded session.
 #[test]
 fn mode_write_preserves_neighboring_settings_and_finishes_on_readback() {
     let mut engine = connected();
