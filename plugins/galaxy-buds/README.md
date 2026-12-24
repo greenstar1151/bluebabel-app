@@ -1,12 +1,12 @@
 # Galaxy Buds
 
-This plugin reads battery levels, charging state, placement, and noise control state from Galaxy Buds models that speak the Galaxy RFCOMM protocol, and changes noise modes on verified models. Older models that use the Bluetooth-assigned serial port service (Buds, Buds+, Buds Live, and Buds Pro) are not matched.
+This plugin reads battery levels, charging state, placement, and noise control state from Galaxy Buds models that speak the Galaxy RFCOMM protocol, and changes noise modes on models with full control. Older models that use the Bluetooth-assigned serial port service (Buds, Buds+, Buds Live, and Buds Pro) are not matched.
 
 ## Supported models
 
 | Models | Support level | What is read | Mode changes |
 | --- | --- | --- | --- |
-| Galaxy Buds4 Pro (verified with firmware `R640XXU0AZD2`) | Full control | Model name, firmware, battery and charging, placement, noise mode, placement restrictions | Verified (off, noise cancelling, ambient sound, adaptive) |
+| Galaxy Buds4 Pro | Full control | Model name, firmware, battery and charging, placement, noise mode, placement restrictions | Off, noise cancelling, ambient sound, adaptive |
 | Galaxy Buds3, Buds3 Pro, Buds3 FE, Buds4 | Read only | Model name, firmware, battery and charging, placement, noise mode | None |
 | Galaxy Buds2, Buds Core, Buds2 Pro, Buds FE | Read only | Model name, battery and charging, placement, noise mode | None |
 | Other devices on this service | Read only | Battery and charging, placement | None |
@@ -65,6 +65,6 @@ When no earbud is worn, the earbuds switch to off on their own. A request the ea
 - [fixtures/buds4-pro-discovery.toml](fixtures/buds4-pro-discovery.toml) holds the service UUID and Device ID fields used for profile selection.
 - [fixtures/buds4-pro-status.txt](fixtures/buds4-pro-status.txt) holds a reconstructed 18-byte extended status report (`0x61`) for Buds4 Pro with the status revision, battery fields, noise mode, and both earbud model identifiers.
 
-The [Buds4 Pro tests](tests/buds4_pro.rs) check the readings from the status fixture and two mode changes confirmed by recorded mode notifications (`0x77`). Synthetic protocol tests cover short status reports, charging state, mode notifications, model identification, placement restrictions, and the read-only models.
+The [Buds4 Pro tests](tests/buds4_pro.rs) check the readings from the status fixture and two mode changes confirmed by mode notifications (`0x77`). Synthetic protocol tests cover short status reports, charging state, mode notifications, model identification, placement restrictions, and the read-only models.
 
 Run the protocol tests with `cargo test --locked -p bluebabel-galaxy-buds`. Run the built-in registry and replay tests with `cargo test --locked -p bluebabel-app --bin bluebabel-app galaxy`.

@@ -1,12 +1,12 @@
 # Sony MDR V2
 
-This plugin reads model name, firmware version, battery levels, and noise control state from devices that speak the Sony MDR V2 protocol over RFCOMM, and changes noise modes on verified models. Headsets of the earlier protocol generation (for example WH-1000XM4) advertise a different service UUID and are not matched.
+This plugin reads model name, firmware version, battery levels, and noise control state from devices that speak the Sony MDR V2 protocol over RFCOMM, and changes noise modes on models with full control. Headsets of the earlier protocol generation (for example WH-1000XM4) advertise a different service UUID and are not matched.
 
 ## Supported models
 
 | Model or profile | Support level | What is read | Mode changes |
 | --- | --- | --- | --- |
-| WH-1000XM6 (`wh-1000xm6`, verified with firmware `3.1.5`) | Full control | Model name, firmware, battery, wear state, noise mode, placement restrictions | Verified (off, noise cancelling, ambient sound via report type `0x19`) |
+| WH-1000XM6 (`wh-1000xm6`) | Full control | Model name, firmware, battery, wear state, noise mode, placement restrictions | Off, noise cancelling, ambient sound |
 | WH-CH520 (`wh-ch520`) | Read only | Model name, firmware, battery (noise control reported as `unsupported`) | None |
 | Other Sony MDR V2 devices (`family-usb-id`, `family-bluetooth-id`) | Read only | Model name, firmware, battery, noise mode | None |
 
@@ -64,6 +64,6 @@ With noise cancelling or ambient sound as the mode to enter or leave, putting th
 - [fixtures/wh-1000xm6-discovery.toml](fixtures/wh-1000xm6-discovery.toml) holds the service UUID and PnP ID used for profile selection.
 - [fixtures/wh-1000xm6-session.txt](fixtures/wh-1000xm6-session.txt) holds device-to-host frames from a WH-1000XM6 session without mode changes, including replies to both wear-state reads on readiness, with the headset's Bluetooth address replaced by a placeholder and the frame checksum recomputed.
 
-The [replay tests](tests/xm6.rs) check the reported values and outgoing frames for that session, two recorded mode changes whose readback reports off and which settle as `different`, and synthetic exchanges for matching readbacks, timeouts, and disconnects. Synthetic engine tests in [tests.rs](src/engine/tests.rs) and [family.rs](src/engine/tests/family.rs) cover acknowledgement retries, handshake failures, unsettled transitions, wear-state changes and restrictions, the other manifest profiles, and the supported battery and noise report types.
+The [replay tests](tests/xm6.rs) check the reported values and outgoing frames for that session, two mode changes whose readback reports off and which settle as `different`, and synthetic exchanges for matching readbacks, timeouts, and disconnects. Synthetic engine tests in [tests.rs](src/engine/tests.rs) and [family.rs](src/engine/tests/family.rs) cover acknowledgement retries, handshake failures, unsettled transitions, wear-state changes and restrictions, the other manifest profiles, and the supported battery and noise report types.
 
 Run the plugin tests from the repository root with `cargo test -p bluebabel-sony-mdr-v2 --locked`.
