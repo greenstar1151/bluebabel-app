@@ -101,7 +101,9 @@ cargo run --locked
 
 BlueBabel uses BlueZ, the Bluetooth service on Linux desktops, which must be installed and running. The app does not need root privileges.
 
-BlueBabel opens its window, which lists your paired devices. On a desktop with a tray, it also adds an icon to the tray. GNOME has a tray only with an extension (AppIndicator and KStatusNotifierItem Support); Ubuntu includes and enables it by default. With a tray, closing the window leaves BlueBabel running with the headset’s connection open; without a tray, closing the window quits BlueBabel. The headset stays connected to the computer for audio in either case. Clicking the icon opens the window; GNOME instead shows the icon’s menu on a click and opens the window on a double click. The menu has **Open BlueBabel** and **Quit**. Starting BlueBabel again brings back the window of the running app; when it is started from a terminal, GNOME may only show a notification that opens the window. To quit, click **Quit** in the icon’s menu or press Ctrl+Q in the window.
+BlueBabel opens its window, which lists your paired devices. On a desktop with a tray, it also adds an icon there, and closing the window leaves BlueBabel running. Without a tray, closing the window quits BlueBabel. GNOME has a tray only with an extension (AppIndicator and KStatusNotifierItem Support); Ubuntu includes and enables it by default.
+
+To open the window again, click the icon or start BlueBabel again. On GNOME, double-click the icon, because a single click shows its menu; on most other desktops, a right click shows the menu. To quit, click **Quit** in that menu or press Ctrl+Q in the window. The headset stays connected to the computer for audio.
 
 ### Add BlueBabel to the app menu
 
@@ -117,6 +119,8 @@ cp -r packaging/linux/share ~/.local/
 
 The desktop entry starts `bluebabel-app` from `PATH`, so `~/.local/bin` must be in the session’s `PATH`. On Ubuntu, the session includes it from the next login once the directory exists.
 
+Quit BlueBabel before installing an update. While the old version runs, starting BlueBabel only shows its window.
+
 To remove the installed files:
 
 ```sh
@@ -126,11 +130,11 @@ find ~/.local/share/icons/hicolor -name 'dev.bluebabel.app.*' -delete
 
 ## Use a headset
 
-Choose a headset from the paired-device list and click **Connect**. BlueBabel connects to a headset only when you ask. That connection stays open with the window closed as long as BlueBabel keeps running, until you disconnect or quit. BlueBabel checks for a compatible device plugin when you connect. Battery levels and the noise mode reflect what the headset reports. While a mode change is pending, BlueBabel keeps showing the last reported mode and then shows the request’s outcome.
+Choose a headset from the paired-device list and click **Connect**. BlueBabel connects to a headset only when you ask. The connection stays open until you disconnect or quit BlueBabel. Closing the window does not end it, except on a Linux desktop without a tray, where closing the window quits BlueBabel. BlueBabel checks for a compatible device plugin when you connect. Battery levels and the noise mode reflect what the headset reports. While a mode change is pending, BlueBabel keeps showing the last reported mode and then shows the request’s outcome.
 
 ## Record a session
 
-To keep a trace of each connection, start the app with `--trace-sessions` and the absolute path of a directory. The option is read at launch, so quit BlueBabel first if it is running. On Linux a second launch with `--trace-sessions` ends with an error that says so; on Windows a second launch only brings the running app’s window to the front.
+To keep a trace of each connection, start the app with `--trace-sessions` and the absolute path of a directory. The option is read at launch, so quit BlueBabel first if it is running. Otherwise no trace is recorded: on macOS and Windows a second launch only shows the running app’s window, and on Linux it ends with an error.
 
 On macOS:
 

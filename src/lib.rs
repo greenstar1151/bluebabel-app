@@ -628,7 +628,8 @@ pub fn run(
     let linux::Claim::First(desktop) = launch.claim(trace_directory.is_some())? else {
         return Ok(());
     };
-    // A launch that leaves the app to a running instance leaves no directory behind.
+    // This follows the claim, so a launch refused because the app is running creates no
+    // directory.
     if let Some(directory) = &trace_directory {
         std::fs::create_dir_all(directory).map_err(|error| {
             format!(
@@ -788,8 +789,8 @@ fn register_window_commands(cx: &mut App) {
         KeyBinding::new(REFRESH_DEVICES_KEY, RefreshDevices, None),
         KeyBinding::new("escape", CancelConnect, None),
     ]);
-    // Only macOS gives an app a menu bar. On Windows no key quits an app: it quits from
-    // its popover or from the menu of its notification area icon.
+    // Ctrl+Q quits an app on Linux, and Cmd+Q on macOS, which also gives it a menu bar. On
+    // Windows the app quits from its popover or from the menu of its notification area icon.
     #[cfg(target_os = "linux")]
     cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None)]);
     #[cfg(target_os = "macos")]
