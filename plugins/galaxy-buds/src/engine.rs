@@ -352,15 +352,15 @@ impl GalaxyBuds {
                         let earbuds = [[l0, l1], [r0, r1]].map(u16::from_le_bytes);
                         self.observe_model(earbuds, &mut effects);
                     }
-                    // This report sends zero for the case level at times when the short
-                    // status goes on reporting one, so its zero says nothing about the case.
+                    // This report can state a case level of zero while the short status states a
+                    // non-zero one, so its zero says nothing about the case.
                     let case = if *case == 0 { self.levels[2] } else { *case };
                     self.levels = [*left, *right, case];
                     // Byte 43 of the report holds the charging flags of the short status and
                     // byte 28 the single earbud setting. Other models can place other
-                    // fields there. The case flag is left to the short status: this
-                    // report rarely sets it, so a clear flag does not mean that the case is
-                    // not charging.
+                    // fields there. The case flag is left to the short status: a
+                    // clear flag in this report is not taken as a sign that the case is not
+                    // charging.
                     let later = |index: usize| tail.get(index).filter(|_| self.is_verified());
                     let (flags, setting) = (later(29).copied(), later(14).copied());
                     self.observe_charging(flags, *placement);
@@ -538,7 +538,7 @@ mod tests {
 
     const BUDS4_PRO: u16 = 359;
 
-    /// A noise publication from Buds4 Pro that restrict no mode.
+    /// A noise publication from Buds4 Pro that restricts no mode.
     fn noise(mode: u8) -> Effect {
         restricted(mode, [None; 4])
     }

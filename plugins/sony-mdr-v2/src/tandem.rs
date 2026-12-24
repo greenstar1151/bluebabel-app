@@ -137,7 +137,7 @@ mod tests {
     }
 
     #[test]
-    fn decodes_recorded_battery_frame_and_reproduces_its_checksum() {
+    fn decodes_a_battery_frame_and_reproduces_its_checksum() {
         let bytes = [START, DATA, 1, 0, 0, 0, 4, 0x23, 0, 0x5b, 0, 0x8f, END];
         let frame = Frame {
             kind: DATA,

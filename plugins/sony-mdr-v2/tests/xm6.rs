@@ -239,7 +239,7 @@ fn assert_conflicting_mode_reports(
     expected_set: &str,
     ack_and_notification: &str,
 ) {
-    // The exchange starts at the last settings report before the write.
+    // A settled report of the off state supplies the settings that the write is based on.
     let mut engine = connected();
     let before = receive(&mut engine, off_report);
     assert_eq!(noise(&before).unwrap().current.as_deref(), Some("off"));
@@ -277,7 +277,7 @@ fn assert_conflicting_mode_reports(
     assert_eq!(results.next(), None);
 }
 
-// The remaining tests supply synthetic events after the recorded read-only session.
+// The remaining tests supply synthetic events after the recorded session.
 #[test]
 fn mode_write_preserves_neighboring_settings_and_finishes_on_readback() {
     let mut engine = connected();

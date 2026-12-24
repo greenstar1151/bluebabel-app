@@ -6,7 +6,7 @@ Support for a device family comes from a plugin. A plugin’s manifest describes
 
 ## Run the desktop preview
 
-On macOS and Linux, running the executable from source opens a preview that needs no headset or Bluetooth connection. It matches the recorded device's service UUID and PnP ID against the built-in plugins, replays the captured bytes through the selected engine, and displays the model name, battery readings, and noise mode the engine reports.
+On macOS and Linux, running the executable from source opens a preview that needs no headset or Bluetooth connection. It replays a recorded headset session bundled with the app: it matches the service UUID and PnP ID stored with the session against the built-in plugins, passes the recorded bytes to the selected engine, and displays the model name, battery readings, and noise mode the engine reports.
 
 To build from source, install Rust with [rustup](https://rustup.rs/).
 

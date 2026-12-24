@@ -8,11 +8,13 @@ Keep the specification, schema, examples and [conformance cases](spec/0.2/confor
 
 ## Contributing device evidence
 
-Identify the model, firmware, host platform and how the observation was obtained. For a write, include the requested change and the device's subsequent report. Label synthetic traces and distinguish observed behavior from an inference. If captures are shared, trim them to the exchange under discussion and remove pairing keys, device addresses, serial numbers and personal device names.
+Raising a read-only model to full control requires a session in which a mode change takes effect and the device reports the result. The app offers no mode change for such a model, so the session needs a local build whose plugin accepts the change and reports write level `verified` for the options under test. The app has no opt-in for `experimental` options. On macOS and Windows, the app can [record a session](README.md#record-a-session) as a trace that replays through the plugin's engine.
 
-A layout or value taken from a public implementation is not device evidence. State that it has not been observed on a device wherever it is documented, and keep write level `none` for the models it covers. Write your own code from the protocol facts rather than copying code, tables or captures from another project.
+With any evidence, state the model, firmware version, host platform, and how the observation was obtained. For a write, include the requested change and the device's subsequent report. Label synthetic traces and distinguish observed behavior from inference.
 
-On macOS and Windows the app can [record a session](README.md#record-a-session) as a trace that replays through the plugin's engine. BlueBabel adds neither the device address nor the device name to a trace, but it keeps the exchanged bytes unchanged, because an edited frame no longer replays. A device can report its address, name or serial number in those bytes, so look for them before sharing the trace.
+Trim shared captures to the exchange under discussion and remove pairing keys, device addresses, serial numbers, and personal device names. BlueBabel adds neither the device address nor the device name to a trace, but it keeps the exchanged bytes unchanged. A device can report its address, name, or serial number inside those bytes, so inspect a trace before sharing it. If you replace an identifier inside a frame, keep its length and recompute the frame's checksum; otherwise the trace does not replay.
+
+A layout or value from a public implementation is not device evidence. Wherever you document it, state that it has not been verified on a device, and keep write level `none` for the models it covers. Write your own code from the protocol facts rather than copying code, tables, or captures from another project, which are governed by that project's license.
 
 ## Changing a dependency
 

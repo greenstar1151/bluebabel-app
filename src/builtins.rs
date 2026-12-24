@@ -207,7 +207,7 @@ mod tests {
         ));
         trace.replay(&registry).unwrap();
 
-        // An engine that would now answer the request differently no longer matches.
+        // A trace whose effects differ from those the engine returns does not replay.
         let changed = text.replace(r#""outcome":"confirmed""#, r#""outcome":"different""#);
         assert_ne!(changed, text);
         assert!(matches!(

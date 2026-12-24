@@ -24,7 +24,7 @@ pub fn create_engine(model: &str) -> Option<SonyMdrV2> {
     let profile = match model {
         "wh-1000xm6" => Profile::Wh1000Xm6,
         "wh-ch520" => Profile::WithoutNoiseControl,
-        // At least one model files the same vendor number under the Bluetooth authority.
+        // The two profiles differ only in the source of the vendor ID, `usb` or `bluetooth`.
         "family-usb-id" | "family-bluetooth-id" => Profile::Family,
         _ => return None,
     };
