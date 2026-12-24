@@ -10,13 +10,14 @@ pub(crate) struct Model {
     /// The identifiers of the model in an extended status report, one for each color.
     ids: RangeInclusive<u16>,
     pub(crate) name: &'static str,
-    /// The noise modes the model is known to have, as report values.
+    /// The noise modes of the model, as report values.
     pub(crate) modes: &'static [u8],
     /// The start of the build string in a debug report. `None` for a model that packs its
     /// build into three bytes, with Bluetooth addresses right behind them.
     pub(crate) build_prefix: Option<&'static str>,
-    /// Whether recorded sessions show how this model answers a mode change, which modes it
-    /// turns down as it is placed, and what the later bytes of its reports hold.
+    /// Whether the engine has full control of the model: how it answers a mode change,
+    /// which modes it turns down as it is placed, and what the later bytes of its reports
+    /// hold. Any other model is only read.
     pub(crate) verified: bool,
 }
 

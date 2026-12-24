@@ -1,5 +1,4 @@
-//! Sessions of models other than the WH-1000XM6. The payloads are synthetic and use layouts
-//! known from public sources. The plugin has no recorded session with these models.
+//! Sessions under the profiles that only read a headset. The payloads are synthetic.
 
 use super::*;
 use std::collections::VecDeque;
@@ -119,7 +118,7 @@ fn modes(effects: &[Effect]) -> (Option<&str>, Vec<&str>) {
     )
 }
 
-/// The profiles of a model the plugin has no evidence for.
+/// The profiles that match a vendor and no product.
 const FAMILIES: [&str; 2] = ["family-usb-id", "family-bluetooth-id"];
 const FAMILY: &str = FAMILIES[0];
 const ALL: [&str; 3] = ["off", "cancelling", "ambient"];
@@ -278,8 +277,8 @@ fn a_noise_report_of_another_type_than_the_listed_one_changes_nothing() {
     let replies: &[(&[u8], &[u8])] = &[(&[0x66, 0x17], &[0x67, 0x17, 1, 1, 0, 0, 20])];
     let mut headset = Headset::new(FAMILY, &[0x6b], replies);
     assert_eq!(modes(&headset.step(Input::Opened)).0, Some("cancelling"));
-    let mut examined = probing_noise();
-    examined.step(Input::Received(&tandem::encode(DATA, 0, OFF)));
+    let mut verified = probing_noise();
+    verified.step(Input::Received(&tandem::encode(DATA, 0, OFF)));
 
     for report in [
         &[0x69, 0x19, 1, 1, 1, 0, 20, 0, 0][..],
@@ -292,14 +291,14 @@ fn a_noise_report_of_another_type_than_the_listed_one_changes_nothing() {
         );
     }
     let report = tandem::encode(DATA, 1, &[0x69, 0x17, 1, 1, 1, 0, 20]);
-    let effects = examined.step(Input::Received(&report));
+    let effects = verified.step(Input::Received(&report));
     assert!(
         matches!(effects.as_slice(), [Effect::Send(_)]),
         "{effects:?}"
     );
     // The settings a mode change needs are still there.
     assert!(matches!(
-        examined.step(request()).first(),
+        verified.step(request()).first(),
         Some(Effect::Send(_))
     ));
 }

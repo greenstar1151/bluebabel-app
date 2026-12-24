@@ -280,7 +280,7 @@ fn a_listed_noise_function_without_a_decoder_stays_available_without_probes_or_c
 }
 
 #[test]
-fn a_noise_type_the_engine_cannot_write_is_read_only_on_the_examined_model_too() {
+fn a_noise_type_the_engine_cannot_write_is_read_only_on_a_verified_model_too() {
     let mut engine = SonyMdrV2::new(Profile::Wh1000Xm6);
     engine.phase = Phase::Ready;
     engine.features = Features::from_table(Profile::Wh1000Xm6, &[0x6b, 0xff], false);
@@ -360,8 +360,8 @@ fn wear_support_needs_the_second_table() {
 
 #[test]
 fn putting_the_headset_on_lifts_the_restriction_and_reads_the_new_mode() {
-    // The device payloads of this change and their order come from a WH-1000XM6 that was
-    // put on while connected.
+    // The payloads follow the order in which a WH-1000XM6 sends them when it is put on
+    // while connected.
     let mut engine = with_wear_sensor(OFF, 4);
     let signal = engine.step(Input::Received(&tandem::encode(DATA, 0, WORN_SIGNAL)));
     let wear_get = Effect::Send(tandem::encode(DATA2, 1, &[0xf2, 0]));

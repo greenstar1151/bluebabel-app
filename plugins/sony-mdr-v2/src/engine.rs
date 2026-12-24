@@ -35,10 +35,10 @@ const NOISE: [(u8, u8); 4] = [(0x6d, 0x19), (0x6b, 0x17), (0x68, 0x15), (0x67, 0
 /// Table 1 functions for a noise mode whose reports the engine does not decode.
 const OTHER_NOISE: [u8; 8] = [0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x6a, 0x6c];
 
-/// What the plugin knows about the selected model.
+/// How far the engine supports the selected model.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Profile {
-    /// Recorded sessions cover every query and mode change.
+    /// Full control: every query, and mode changes.
     Wh1000Xm6,
     /// Any other model. The engine reads the features the headset lists and changes
     /// nothing.
@@ -121,7 +121,7 @@ impl Features {
             },
             // The headset does not list the wear state itself, function f0 on table 2. It
             // lists playback control by wearing, which needs the same sensor, and answers
-            // the query. No other model is known to answer it.
+            // the query. Other models are not asked.
             wear: verified && second_table && lists(0xf1),
         }
     }
@@ -296,7 +296,7 @@ impl SonyMdrV2 {
         {
             write.stage = WriteStage::NeedsRead;
         }
-        // Only the verified model is known to answer every query it acknowledges.
+        // A model that is only read can leave a query unanswered.
         if flight.purpose == Purpose::NoiseRead(Read::Observe)
             && self.read == Some(Read::Observe)
             && !self.profile.is_verified()

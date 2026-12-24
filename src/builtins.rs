@@ -255,7 +255,7 @@ mod tests {
     }
 
     #[test]
-    fn mdr_profiles_prefer_the_examined_model_over_the_family() {
+    fn an_mdr_product_profile_takes_precedence_over_the_family() {
         use bluebabel_app::registry::{DiscoveredDevice, Pnp, PnpSource};
         let registry = Registry::new(PLUGINS);
         let mut device: DiscoveredDevice = toml::from_str(RECORDING.discovery).unwrap();

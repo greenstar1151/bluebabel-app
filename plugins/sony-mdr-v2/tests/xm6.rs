@@ -214,8 +214,7 @@ fn assert_pending(effects: &[Effect]) {
 }
 
 #[test]
-fn recorded_ambient_notification_and_off_readback_settle_as_different() {
-    // The GET was a later manual refresh. Replay its reply against the automatic GET.
+fn an_ambient_notification_and_an_off_readback_settle_as_different() {
     assert_conflicting_mode_reports(
         "ambient",
         "3e0c0000000009671901000100140000ab3c",
@@ -225,8 +224,7 @@ fn recorded_ambient_notification_and_off_readback_settle_as_different() {
 }
 
 #[test]
-fn recorded_cancelling_notification_and_immediate_off_readback_settle_as_different() {
-    // The driver issued the GET as soon as it received the SET acknowledgment.
+fn a_cancelling_notification_and_an_off_readback_settle_as_different() {
     assert_conflicting_mode_reports(
         "cancelling",
         "3e0c0000000009671901000000140000aa3c",

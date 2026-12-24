@@ -62,7 +62,7 @@ pub(crate) struct GalaxyBuds {
     decoder: Decoder,
     phase: Phase,
     observed_mode: Option<u8>,
-    /// The modes the model is known to have and those its reports have named, in the
+    /// The modes listed for the model and those its reports have named, in the
     /// order of `MODES`.
     offered: [bool; MODES.len()],
     /// The last placement byte whose two nibbles were both recognized.
@@ -85,7 +85,8 @@ pub(crate) struct GalaxyBuds {
 type Restrictions = [Option<Restriction>; MODES.len()];
 
 impl GalaxyBuds {
-    /// Whether the plugin's evidence covers this model beyond the common report fields.
+    /// Whether the engine changes modes on this model and reads more than the report fields
+    /// that all models share.
     fn is_verified(&self) -> bool {
         self.model.is_some_and(|model| model.verified)
     }
@@ -1268,7 +1269,7 @@ mod tests {
                 _ => None,
             })
         };
-        // Buds3 Pro, whose extended status is not known to carry the flags.
+        // Byte 43 is read for the verified model alone.
         let extended = |placement| {
             let mut payload = extended_payload_from([340, 341]);
             (payload[2], payload[3], payload[6], payload[7]) = (90, 90, placement, 70);
