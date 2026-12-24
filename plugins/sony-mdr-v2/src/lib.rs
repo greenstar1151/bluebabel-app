@@ -23,6 +23,7 @@ pub const MANIFEST: &str = include_str!("../plugin.toml");
 pub fn create_engine(model: &str) -> Option<SonyMdrV2> {
     let profile = match model {
         "wh-1000xm6" => Profile::Wh1000Xm6,
+        "wh-1000xm5" => Profile::Wh1000Xm5,
         "wh-ch520" => Profile::WithoutNoiseControl,
         // The two profiles differ only in the source of the vendor ID, `usb` or `bluetooth`.
         "family-usb-id" | "family-bluetooth-id" => Profile::Family,

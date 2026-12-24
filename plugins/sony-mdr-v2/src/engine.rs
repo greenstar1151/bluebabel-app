@@ -38,8 +38,11 @@ const OTHER_NOISE: [u8; 8] = [0x61, 0x62, 0x63, 0x64, 0x65, 0x66, 0x6a, 0x6c];
 /// How far the engine supports the selected model.
 #[derive(Clone, Copy, PartialEq)]
 pub(crate) enum Profile {
-    /// Full control: every query, and mode changes.
+    /// Mode changes, restricted by the wear state.
     Wh1000Xm6,
+    /// Mode changes without a restriction. The headset does not answer a query for its wear
+    /// state, and it accepts the changes when it is not worn.
+    Wh1000Xm5,
     /// Any other model. The engine reads the features the headset lists and changes
     /// nothing.
     Family,
@@ -48,7 +51,19 @@ pub(crate) enum Profile {
 }
 
 impl Profile {
-    fn is_verified(self) -> bool {
+    /// The report type whose modes the engine changes on this model. Models that share a
+    /// type can differ in how they confirm a change, so each model has its own entry.
+    fn written_noise(self) -> Option<u8> {
+        match self {
+            Self::Wh1000Xm6 => Some(0x19),
+            Self::Wh1000Xm5 => Some(0x17),
+            Self::Family | Self::WithoutNoiseControl => None,
+        }
+    }
+
+    /// Whether the engine asks for the wear state and the codec, and sends the handshake
+    /// queries that go with them.
+    fn is_queried_in_full(self) -> bool {
         self == Self::Wh1000Xm6
     }
 }
@@ -106,10 +121,10 @@ impl Features {
             let function = known.iter().find(|(id, _)| lists(*id));
             function.map(|(_, kind)| *kind)
         };
-        let verified = profile.is_verified();
+        let in_full = profile.is_queried_in_full();
         Self {
             batteries: BATTERIES.map(|row| listed(&row)),
-            codec: verified && lists(0x12),
+            codec: in_full && lists(0x12),
             noise: if profile == Profile::WithoutNoiseControl {
                 Layout::Absent
             } else if let Some(kind) = listed(&NOISE) {
@@ -119,10 +134,10 @@ impl Features {
             } else {
                 Layout::Absent
             },
-            // The headset does not list the wear state itself, function f0 on table 2. It
+            // A WH-1000XM6 does not list the wear state itself, function f0 on table 2. It
             // lists playback control by wearing, which needs the same sensor, and answers
-            // the query. Other models are not asked.
-            wear: verified && second_table && lists(0xf1),
+            // the query. A WH-1000XM5 lists that function as well and gives no answer.
+            wear: in_full && second_table && lists(0xf1),
         }
     }
 }
@@ -244,7 +259,8 @@ impl SonyMdrV2 {
             return;
         }
         // A noise GET has no application-level transaction ID. Keep its reply slot
-        // until the response arrives, even when its caller has already timed out.
+        // until the response arrives, even when its caller has already timed out. Where
+        // `READ_DRAIN` is armed, it limits the wait.
         if self.read.is_some() {
             return;
         }
@@ -296,10 +312,11 @@ impl SonyMdrV2 {
         {
             write.stage = WriteStage::NeedsRead;
         }
-        // A model that is only read can leave a query unanswered.
+        // A model that is only read can leave a query unanswered. Where the engine changes
+        // modes it keeps waiting, because a late answer must not settle a later change.
         if flight.purpose == Purpose::NoiseRead(Read::Observe)
             && self.read == Some(Read::Observe)
-            && !self.profile.is_verified()
+            && self.profile.written_noise().is_none()
         {
             out.push(arm(READ_DRAIN, REPLY_MS));
         }
@@ -433,8 +450,9 @@ impl SonyMdrV2 {
     }
 
     fn writable_base(&self) -> bool {
-        self.profile.is_verified()
-            && self.settings.is_some_and(NoiseSettings::is_writable)
+        let written = self.settings.and_then(NoiseSettings::written_kind);
+        written.is_some()
+            && written == self.profile.written_noise()
             && !self.unsettled
             && !self.refresh_needed
             && self.read != Some(Read::Observe)
@@ -528,7 +546,7 @@ impl SonyMdrV2 {
     }
 
     fn finish_read(&mut self, read: Read, settings: Option<NoiseSettings>, out: &mut Vec<Effect>) {
-        if matches!(read, Read::Verify(_)) || !self.profile.is_verified() {
+        if matches!(read, Read::Verify(_)) || self.profile.written_noise().is_none() {
             out.push(cancel(READ_DRAIN));
         }
         self.stop_retransmitting(Purpose::NoiseRead(read), out);
@@ -569,11 +587,11 @@ impl SonyMdrV2 {
                     table2,
                 },
             ) if self.phase == Phase::Protocol => {
-                let verified = self.profile.is_verified();
+                let in_full = self.profile.is_queried_in_full();
                 self.phase = Phase::Support {
-                    second_table: table2 && verified,
+                    second_table: table2 && in_full,
                 };
-                let queries: &[[u8; 2]] = if verified {
+                let queries: &[[u8; 2]] = if in_full {
                     &[[0x02, 0], [0x04, 2], [0x04, 1], [0x04, 3], [0x06, 0]]
                 } else {
                     // The firmware, the model name and the function list.
