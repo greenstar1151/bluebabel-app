@@ -6,7 +6,6 @@ use bluebabel_ui::Tooltip;
 use gpui_kit::*;
 
 /// Monochrome vector icons rendered via GPUI's anti-aliased SVG pipeline.
-#[cfg_attr(not(bluetooth), allow(dead_code))]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Icon {
     Headphones,

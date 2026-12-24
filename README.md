@@ -4,11 +4,9 @@ BlueBabel is a desktop app in development for managing Bluetooth headphones and 
 
 Support for a device family comes from a plugin. A plugin’s manifest describes how to recognize compatible devices, and its engine interprets device messages and translates a choice such as noise cancellation into the command that device understands. The [device plugin specification](spec/0.2/README.md) defines this contract, the [`bluebabel-device-contract`](crates/device-contract/src/lib.rs) crate is its Rust binding, and each directory under [`plugins/`](plugins/README.md) holds one plugin. To propose a contract change or contribute device evidence, see [Contributing](CONTRIBUTING.md).
 
-## Run the desktop preview
+## Build from source
 
-On macOS and Linux, running the executable from source opens a preview that needs no headset or Bluetooth connection. It replays a recorded headset session bundled with the app: it matches the service UUID and PnP ID stored with the session against the built-in plugins, passes the recorded bytes to the selected engine, and displays the model name, battery readings, and noise mode the engine reports.
-
-To build from source, install Rust with [rustup](https://rustup.rs/).
+Install Rust with [rustup](https://rustup.rs/).
 
 - On macOS, install the Xcode Command Line Tools.
 - On Windows, install the Visual Studio C++ build tools and Windows SDK.
@@ -21,32 +19,15 @@ To build from source, install Rust with [rustup](https://rustup.rs/).
 
   To run the app, you also need a Vulkan-capable graphics driver and the Vulkan loader library (on Ubuntu, `libvulkan1`, which desktop installations normally include).
 
+## Preview the app on macOS
+
+On macOS, running the executable from source opens a preview that needs no headset or Bluetooth connection. It replays a recorded headset session bundled with the app: it matches the service UUID and PnP ID stored with the session against the built-in plugins, passes the recorded bytes to the selected engine, and displays the model name, battery readings, and noise mode the engine reports.
+
 ```sh
 cargo run --locked
 ```
 
-On Windows the same command starts the app with your paired devices instead. See [Connect a headset on Windows](#connect-a-headset-on-windows).
-
-### Add the preview to the app menu on Linux
-
-`packaging/linux/share` holds a desktop entry and the app’s icon in several sizes, laid out like `~/.local/share`. Installing them adds BlueBabel to the app menu and gives its window the app’s icon in the dock and the window switcher. On Wayland and X11, GNOME takes a window’s icon only from an installed desktop entry, so without this step the window has a generic icon.
-
-Build the release executable and install the files from the repository.
-
-```sh
-cargo build --release --locked
-install -D target/release/bluebabel-app ~/.local/bin/bluebabel-app
-cp -r packaging/linux/share ~/.local/
-```
-
-The desktop entry starts `bluebabel-app` from `PATH`, so `~/.local/bin` must be in the session’s `PATH`. On Ubuntu, the session includes it from the next login once the directory exists.
-
-To remove the installed files:
-
-```sh
-rm ~/.local/bin/bluebabel-app ~/.local/share/applications/dev.bluebabel.app.desktop
-find ~/.local/share/icons/hicolor -name 'dev.bluebabel.app.*' -delete
-```
+To connect a headset, follow the section for your system: [macOS](#connect-a-headset-on-macos), [Windows](#connect-a-headset-on-windows) or [Linux](#connect-a-headset-on-linux).
 
 ## Connect a headset on macOS
 
@@ -110,27 +91,66 @@ Remove-Item Cert:\CurrentUser\My\<thumbprint> -DeleteKey
 Remove-Item Cert:\CurrentUser\CA\<thumbprint>
 ```
 
+## Connect a headset on Linux
+
+Pair your headset in your desktop’s Bluetooth settings, then run the app.
+
+```sh
+cargo run --locked
+```
+
+BlueBabel uses BlueZ, the Bluetooth service on Linux desktops, which must be installed and running. The app does not need root privileges. The app opens one window that lists your paired devices. Closing the window quits BlueBabel; the headset stays connected to the computer for audio.
+
+### Add BlueBabel to the app menu
+
+`packaging/linux/share` holds a desktop entry and the app’s icon in several sizes, laid out like `~/.local/share`. Installing them adds BlueBabel to the app menu and gives its window the app’s icon in the dock and the window switcher. On Wayland and X11, GNOME takes a window’s icon only from an installed desktop entry, so without this step the window has a generic icon.
+
+Build the release executable and install the files from the repository.
+
+```sh
+cargo build --release --locked
+install -D target/release/bluebabel-app ~/.local/bin/bluebabel-app
+cp -r packaging/linux/share ~/.local/
+```
+
+The desktop entry starts `bluebabel-app` from `PATH`, so `~/.local/bin` must be in the session’s `PATH`. On Ubuntu, the session includes it from the next login once the directory exists.
+
+To remove the installed files:
+
+```sh
+rm ~/.local/bin/bluebabel-app ~/.local/share/applications/dev.bluebabel.app.desktop
+find ~/.local/share/icons/hicolor -name 'dev.bluebabel.app.*' -delete
+```
+
 ## Use a headset
 
-Choose a headset from the paired-device list and click **Connect**. BlueBabel connects to a headset only when you ask, and keeps that connection open with the window and the popover closed until you disconnect or quit. It checks for a compatible device plugin when you connect. Battery levels and listening mode reflect what the headset reports. While a mode change is pending, BlueBabel keeps showing the last reported mode and then shows the request’s outcome.
+Choose a headset from the paired-device list and click **Connect**. BlueBabel connects to a headset only when you ask. On macOS and Windows, it keeps that connection open with the window and the popover closed until you disconnect or quit; on Linux, the connection lasts until you disconnect or close the window. BlueBabel checks for a compatible device plugin when you connect. Battery levels and the noise mode reflect what the headset reports. While a mode change is pending, BlueBabel keeps showing the last reported mode and then shows the request’s outcome.
 
 ## Record a session
 
-To keep a trace of each connection, start the app with `--trace-sessions` and the absolute path of a directory. The option is read at launch, so quit BlueBabel first if it is running: on Windows a second launch only brings the running app’s window to the front.
+To keep a trace of each connection, start the app with `--trace-sessions` and the absolute path of a directory. The option is read at launch, so on macOS and Windows quit BlueBabel first if it is running: on Windows a second launch only brings the running app’s window to the front.
+
+On macOS:
 
 ```sh
 open target/BlueBabel.app --args --trace-sessions "$PWD/traces"
 ```
 
-On Windows, pass the option to the executable.
+On Windows and Linux, pass the option to the executable. On Windows:
 
 ```powershell
 cargo run --locked -- --trace-sessions "$PWD\traces"
 ```
 
+On Linux:
+
+```sh
+cargo run --locked -- --trace-sessions "$PWD/traces"
+```
+
 Each connection that reaches a device plugin writes one JSON Lines file to that directory, named after the plugin, the model and the start time. The first line names the plugin, the model and the discovery facts that selected it. Every other line holds one input the engine received, the milliseconds elapsed since the first input, and the effects the engine returned. This is the record the specification asks for under [deterministic replay](spec/0.2/conformance.md#failure-and-replay). Delivering the same inputs to the same engine must reproduce the effects, and [`Trace::replay`](src/trace.rs) checks a trace against the registered plugins.
 
-BlueBabel adds neither the headset's Bluetooth address nor its name to a trace. On macOS only your user account can read the file, and on Windows the file takes the access rules of its directory. A trace does hold every byte exchanged with the headset, and a headset can report identifiers such as its serial number, name or Bluetooth address in those bytes, so check a trace before you share it. If the trace file cannot be created, the connection does not start.
+BlueBabel adds neither the headset's Bluetooth address nor its name to a trace. On macOS and Linux only your user account can read the file, and on Windows the file takes the access rules of its directory. A trace does hold every byte exchanged with the headset, and a headset can report identifiers such as its serial number, name or Bluetooth address in those bytes, so check a trace before you share it. If the trace file cannot be created, the connection does not start.
 
 ## License
 

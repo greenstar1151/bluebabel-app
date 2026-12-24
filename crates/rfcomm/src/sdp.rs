@@ -17,7 +17,7 @@ const PRODUCT_ID: u64 = 0x0202;
 const VENDOR_ID_SOURCE: u64 = 0x0205;
 
 /// Every record that is reached over L2CAP names this protocol.
-#[cfg_attr(not(target_os = "windows"), allow(dead_code))]
+#[cfg_attr(target_os = "macos", allow(dead_code))]
 pub(crate) const L2CAP: Uuid = assigned(0x0100);
 pub(crate) const PNP_INFORMATION: Uuid = assigned(0x1200);
 const RFCOMM: Uuid = assigned(0x0003);
@@ -38,6 +38,24 @@ enum Element<'a> {
     /// A sequence or a set of alternatives, as the bytes of its members.
     List(&'a [u8]),
     Other,
+}
+
+/// Splits a list of records, as SDP carries the answer to a search, into its records.
+/// `None` means that the bytes are not one complete list of lists.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn split_records(answer: &[u8]) -> Option<Vec<&[u8]>> {
+    let (Element::List(mut bytes), []) = element(answer)? else {
+        return None;
+    };
+    let mut records = Vec::new();
+    while !bytes.is_empty() {
+        let (Element::List(_), rest) = element(bytes)? else {
+            return None;
+        };
+        records.push(&bytes[..bytes.len() - rest.len()]);
+        bytes = rest;
+    }
+    Some(records)
 }
 
 /// Splits the first data element from the bytes after it.

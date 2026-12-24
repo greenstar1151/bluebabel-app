@@ -1,14 +1,11 @@
 mod about;
-#[cfg(bluetooth)]
 mod devices;
 #[cfg(target_os = "windows")]
 pub mod failure;
 mod fonts;
 mod icons;
 mod licenses;
-#[cfg(bluetooth)]
 mod live;
-#[cfg(bluetooth)]
 mod live_controls;
 #[cfg(target_os = "macos")]
 mod menu_bar;
@@ -35,7 +32,6 @@ use bluebabel_ui::{
     ActiveTheme, Battery, BatteryRow, ButtonGroup, ControlSize, ScrollArea, Segment, SegmentWidth,
     Space, Surface, Text, TextWeight, Theme,
 };
-#[cfg(bluetooth)]
 use gpui_kit::prelude::FluentBuilder as _;
 use gpui_kit::*;
 use icons::{Icon, status_mark};
@@ -49,7 +45,6 @@ const APP_ID: &str = "dev.bluebabel.app";
 const EXPERIMENTAL_WRITES: bool = false;
 pub use snapshot::{DeviceSnapshot, Recording};
 
-#[cfg(bluetooth)]
 gpui_kit::actions!(
     bluebabel,
     [About, Quit, CloseWindow, RefreshDevices, CancelConnect]
@@ -59,19 +54,14 @@ struct DeviceView {
     recording: Option<DeviceSnapshot>,
     focus: FocusHandle,
     /// The app's devices. A window that previews a recording has none.
-    #[cfg(bluetooth)]
     devices: Option<Entity<devices::Devices>>,
-    #[cfg(bluetooth)]
     selected_address: Option<String>,
-    #[cfg(bluetooth)]
     show_other_devices: bool,
-    #[cfg(bluetooth)]
     layout: Layout,
 }
 
 /// The two surfaces that show the app's devices. A popover opens from an item in the
 /// menu bar or the notification area, so only a shell that has one opens it.
-#[cfg(bluetooth)]
 #[cfg_attr(not(status_item), allow(dead_code))]
 #[derive(Clone, Copy)]
 enum Layout {
@@ -86,7 +76,7 @@ enum Layout {
 impl DeviceView {
     fn new(
         recording: Option<DeviceSnapshot>,
-        #[cfg(bluetooth)] devices: Option<Entity<devices::Devices>>,
+        devices: Option<Entity<devices::Devices>>,
         window: &mut Window,
         cx: &mut Context<Self>,
     ) -> Self {
@@ -99,7 +89,6 @@ impl DeviceView {
         window_frame::observe(window, cx);
         let focus = cx.focus_handle();
         focus.focus(window, cx);
-        #[cfg(bluetooth)]
         if let Some(devices) = &devices {
             cx.observe(devices, |view, _, cx| {
                 view.sync_selection(cx);
@@ -107,20 +96,14 @@ impl DeviceView {
             })
             .detach();
         }
-        #[cfg_attr(not(bluetooth), allow(unused_mut))]
         let mut view = DeviceView {
             recording,
             focus,
-            #[cfg(bluetooth)]
             devices,
-            #[cfg(bluetooth)]
             selected_address: None,
-            #[cfg(bluetooth)]
             show_other_devices: false,
-            #[cfg(bluetooth)]
             layout: Layout::Window,
         };
-        #[cfg(bluetooth)]
         view.sync_selection(cx);
         view
     }
@@ -302,36 +285,15 @@ impl DeviceView {
         &self,
         device: &DeviceSnapshot,
         stale: bool,
-        #[cfg(bluetooth)] address: Option<&str>,
+        address: Option<&str>,
         narrow: bool,
         cx: &mut Context<Self>,
     ) -> NoiseParts {
         let options = &device.noise.options;
         let available = device.noise.availability == Availability::Available && !options.is_empty();
 
-        #[cfg(bluetooth)]
         let (can_write, group_disabled, trailing_mark) =
             self.noise_interaction(device, stale, address, cx);
-        #[cfg(not(bluetooth))]
-        let (can_write, group_disabled, trailing_mark): (bool, bool, Option<AnyElement>) = {
-            let palette = cx.theme().palette();
-            (
-                false,
-                stale,
-                available.then(|| {
-                    status_mark(
-                        "noise-status",
-                        Icon::ViewOnly,
-                        "View only",
-                        palette.on_surface_muted,
-                        Some(palette.surface_raised),
-                        None,
-                        false,
-                    )
-                    .into_any_element()
-                }),
-            )
-        };
 
         let restriction_note = (available && !stale)
             .then(|| restriction_note(options))
@@ -360,7 +322,6 @@ impl DeviceView {
                 .selected(device.noise.current.clone())
                 .disabled(group_disabled);
             let group = if in_rows { group.columns(2) } else { group };
-            #[cfg(bluetooth)]
             let group = group.when(can_write, |group| {
                 group.on_change(cx.listener(|view, id: &String, window, cx| {
                     view.request_noise_mode(id, window, cx);
@@ -385,18 +346,11 @@ impl DeviceView {
         &self,
         device: &DeviceSnapshot,
         stale: bool,
-        #[cfg(bluetooth)] address: Option<&str>,
+        address: Option<&str>,
         cx: &mut Context<Self>,
     ) -> Surface {
         let theme = *cx.theme();
-        let noise = self.noise_parts(
-            device,
-            stale,
-            #[cfg(bluetooth)]
-            address,
-            false,
-            cx,
-        );
+        let noise = self.noise_parts(device, stale, address, false, cx);
 
         Surface::new()
             .flex()
@@ -437,15 +391,9 @@ impl DeviceView {
         let battery_card = snapshot
             .as_ref()
             .map(|device| self.render_battery_card(device, false, cx));
-        let noise_card = snapshot.as_ref().map(|device| {
-            self.render_noise_card(
-                device,
-                false,
-                #[cfg(bluetooth)]
-                None,
-                cx,
-            )
-        });
+        let noise_card = snapshot
+            .as_ref()
+            .map(|device| self.render_noise_card(device, false, None, cx));
         let firmware = snapshot
             .as_ref()
             .and_then(|device| self.render_firmware_footnote(device));
@@ -479,14 +427,11 @@ impl Render for DeviceView {
         let theme = *cx.theme();
         let palette = theme.palette();
 
-        #[cfg(bluetooth)]
         let body = if self.devices.is_some() {
             self.render_live_workspace(window, cx)
         } else {
             self.render_preview_body(window, cx)
         };
-        #[cfg(not(bluetooth))]
-        let body = self.render_preview_body(window, cx);
 
         let root = div()
             .id("device-window")
@@ -494,7 +439,6 @@ impl Render for DeviceView {
             .size_full()
             .text_color(palette.on_surface);
 
-        #[cfg(bluetooth)]
         let root = root
             .on_action(|_: &CloseWindow, window, _| window.remove_window())
             .on_action(cx.listener(|view, _: &RefreshDevices, _, cx| {
@@ -637,15 +581,12 @@ fn connects_to_devices() -> bool {
 
 #[cfg(not(target_os = "macos"))]
 fn connects_to_devices() -> bool {
-    cfg!(bluetooth)
+    true
 }
 
 /// Why a launch that cannot connect to headsets has no session to trace.
-const NO_LIVE_SESSIONS: &str = if cfg!(target_os = "macos") {
-    "--trace-sessions records live connections, which need the macOS app bundle"
-} else {
-    "--trace-sessions records live connections, which are not available on this platform"
-};
+const NO_LIVE_SESSIONS: &str =
+    "--trace-sessions records live connections, which need the macOS app bundle";
 
 /// Starts the app. A launch that connects to headsets shows the paired devices: from an
 /// item in the menu bar or the notification area where the platform has one, and
@@ -682,7 +623,6 @@ pub fn run(
             )
         })?;
     }
-    #[cfg(bluetooth)]
     let trace_directory = options.trace_directory;
     let recording = (!live).then(|| recording.replay(&registry)).transpose()?;
     let application = gpui_kit::application().with_assets(icons::Assets);
@@ -698,9 +638,7 @@ pub fn run(
         fonts::init(cx);
         bluebabel_ui::init(cx.window_appearance(), cx);
         about::init(cx);
-        #[cfg(bluetooth)]
         register_window_commands(cx);
-        #[cfg(bluetooth)]
         let devices = live.then(|| {
             let authorization = bluebabel_rfcomm::bluetooth_authorization();
             let mut live = live::Live::new(registry);
@@ -722,21 +660,22 @@ pub fn run(
             shell::start(devices, cx);
             return;
         }
-        cx.on_window_closed(|cx, _| {
-            if cx.windows().is_empty() {
-                cx.quit();
-            }
-        })
-        .detach();
-        let opening = open_device_window(
-            recording,
-            #[cfg(bluetooth)]
-            devices,
-            cx,
-        );
+        let opening = open_device_window(recording, devices, cx);
         cx.spawn(async move |cx| {
-            opening.await.expect("failed to open the BlueBabel window");
-            cx.update(|cx| cx.activate(true));
+            let window = opening.await.expect("failed to open the BlueBabel window");
+            cx.update(|cx| {
+                cx.activate(true);
+                // The About window does not lead back to this one, so the app would go on
+                // with a session that nothing shows.
+                let quit_without = move |cx: &mut App| {
+                    if !cx.windows().contains(&window) {
+                        cx.quit();
+                    }
+                };
+                cx.on_window_closed(move |cx, _| quit_without(cx)).detach();
+                // It may have closed before its closing was observed.
+                quit_without(cx);
+            });
         })
         .detach();
     });
@@ -747,13 +686,10 @@ pub fn run(
 /// The task ends when the window is open.
 fn open_device_window(
     recording: Option<DeviceSnapshot>,
-    #[cfg(bluetooth)] devices: Option<Entity<devices::Devices>>,
+    devices: Option<Entity<devices::Devices>>,
     cx: &mut App,
 ) -> Task<Result<AnyWindowHandle>> {
-    #[cfg(bluetooth)]
     let live = devices.is_some();
-    #[cfg(not(bluetooth))]
-    let live = false;
     let (default_size, min_size) = if live {
         (size(px(760.), px(540.)), size(px(620.), px(400.)))
     } else {
@@ -761,15 +697,7 @@ fn open_device_window(
     };
     let options = window_options("BlueBabel", default_size, min_size, cx);
     let opening = gpui_kit::open_window(options, cx, |window, cx| {
-        cx.new(|cx| {
-            DeviceView::new(
-                recording,
-                #[cfg(bluetooth)]
-                devices,
-                window,
-                cx,
-            )
-        })
+        cx.new(|cx| DeviceView::new(recording, devices, window, cx))
     });
     cx.spawn(async move |_| {
         let (window, _) = opening.await?;
@@ -825,20 +753,17 @@ fn keyed_focus_handle(id: &ElementId, window: &mut Window, cx: &mut App) -> Focu
 
 /// The keys that close the window and refresh its devices. Shortcuts take Command on
 /// macOS and Control elsewhere.
-#[cfg(bluetooth)]
 const CLOSE_WINDOW_KEY: &str = if cfg!(target_os = "macos") {
     "cmd-w"
 } else {
     "ctrl-w"
 };
-#[cfg(bluetooth)]
 const REFRESH_DEVICES_KEY: &str = if cfg!(target_os = "macos") {
     "cmd-r"
 } else {
     "ctrl-r"
 };
 
-#[cfg(bluetooth)]
 fn register_window_commands(cx: &mut App) {
     cx.on_action(|_: &About, cx| about::show(cx));
     cx.on_action(|_: &Quit, cx| cx.quit());
@@ -848,7 +773,8 @@ fn register_window_commands(cx: &mut App) {
         KeyBinding::new("escape", CancelConnect, None),
     ]);
     // Only macOS gives an app a menu bar and a key that quits it. On Windows the app
-    // quits from its popover or from the menu of its notification area icon.
+    // quits from its popover or from the menu of its notification area icon, and on Linux
+    // it quits with its window.
     #[cfg(target_os = "macos")]
     {
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);
@@ -868,7 +794,7 @@ fn register_window_commands(cx: &mut App) {
 
 #[cfg(all(status_item, test))]
 mod popover_tests;
-#[cfg(all(bluetooth, test))]
+#[cfg(test)]
 mod window_tests;
 
 #[cfg(test)]

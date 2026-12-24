@@ -16,10 +16,13 @@ license = "Apache-2.0"
 publish = false
 
 [dependencies]
+async-channel = "2"
 bluebabel-device-contract = { path = "crates/device-contract" }
 bluebabel-galaxy-buds = { path = "plugins/galaxy-buds" }
+bluebabel-rfcomm = { path = "crates/rfcomm" }
 bluebabel-sony-mdr-v2 = { path = "plugins/sony-mdr-v2" }
 bluebabel-ui = { path = "vendor/bluebabel-ui/crates/ui" }
+futures-lite = "2"
 # Without default features gpui-kit is GPUI, the platform backend and gpui-base. Its
 # `gpui-pre` feature selects the `gpui` crate as the engine, as opposed to `gpui-fast`.
 gpui-kit = { version = "=1.1.0", default-features = false, features = ["gpui-pre", "x11"] }
@@ -31,12 +34,9 @@ serde_json = "1"
 toml = { version = "0.8", default-features = false, features = ["parse"] }
 uuid = { version = "1", features = ["serde"] }
 
-# The platforms on which the app connects to a headset and lives in a status item.
-# `build.rs` names them `bluetooth` and `status_item`.
+# The platforms on which the app lives in a status item. `build.rs` names them
+# `status_item`.
 [target.'cfg(any(target_os = "macos", target_os = "windows"))'.dependencies]
-async-channel = "2"
-bluebabel-rfcomm = { path = "crates/rfcomm" }
-futures-lite = "2"
 raw-window-handle = "0.6"
 
 [target.'cfg(target_os = "windows")'.dependencies]
