@@ -5,6 +5,8 @@ pub mod failure;
 mod fonts;
 mod icons;
 mod licenses;
+#[cfg(target_os = "linux")]
+mod linux;
 mod live;
 mod live_controls;
 #[cfg(target_os = "macos")]
@@ -588,10 +590,10 @@ fn connects_to_devices() -> bool {
 const NO_LIVE_SESSIONS: &str =
     "--trace-sessions records live connections, which need the macOS app bundle";
 
-/// Starts the app. A launch that connects to headsets shows the paired devices: from an
-/// item in the menu bar or the notification area where the platform has one, and
-/// otherwise in a window that quits the app when it closes. Any other launch previews a
-/// recorded session in that window.
+/// Starts the app. A launch that connects to headsets shows the paired devices in a
+/// window and, where the desktop has a place for one, from an item in the menu bar, the
+/// notification area or the tray. Any other launch previews a recorded session in a
+/// window that quits the app when it closes.
 pub fn run(
     plugins: &[Registration],
     recording: Recording<'_>,
@@ -612,10 +614,23 @@ pub fn run(
     if live && !tray::claim_instance() {
         return Ok(());
     }
-    if let Some(directory) = &options.trace_directory {
-        if !live {
-            return Err(NO_LIVE_SESSIONS.into());
-        }
+    let trace_directory = options.trace_directory;
+    if trace_directory.is_some() && !live {
+        return Err(NO_LIVE_SESSIONS.into());
+    }
+    let recording = (!live).then(|| recording.replay(&registry)).transpose()?;
+    #[cfg(target_os = "linux")]
+    let launch = linux::Launch::from_env();
+    let application = gpui_kit::application().with_assets(icons::Assets);
+    // GPUI changes the environment as it creates the application, which has to happen
+    // before the message bus gets a thread.
+    #[cfg(target_os = "linux")]
+    let linux::Claim::First(desktop) = launch.claim(trace_directory.is_some())? else {
+        return Ok(());
+    };
+    // This follows the claim, so a launch refused because the app is running creates no
+    // directory.
+    if let Some(directory) = &trace_directory {
         std::fs::create_dir_all(directory).map_err(|error| {
             format!(
                 "cannot create the trace directory {}: {error}",
@@ -623,9 +638,6 @@ pub fn run(
             )
         })?;
     }
-    let trace_directory = options.trace_directory;
-    let recording = (!live).then(|| recording.replay(&registry)).transpose()?;
-    let application = gpui_kit::application().with_assets(icons::Assets);
     // Opening the app again, from the Finder or the Dock, brings its window back.
     #[cfg(target_os = "macos")]
     application.on_reopen(|cx| {
@@ -658,6 +670,11 @@ pub fn run(
         #[cfg(status_item)]
         if let Some(devices) = devices {
             shell::start(devices, cx);
+            return;
+        }
+        #[cfg(target_os = "linux")]
+        if let Some(devices) = devices {
+            linux::start(devices, desktop, cx);
             return;
         }
         let opening = open_device_window(recording, devices, cx);
@@ -772,9 +789,10 @@ fn register_window_commands(cx: &mut App) {
         KeyBinding::new(REFRESH_DEVICES_KEY, RefreshDevices, None),
         KeyBinding::new("escape", CancelConnect, None),
     ]);
-    // Only macOS gives an app a menu bar and a key that quits it. On Windows the app
-    // quits from its popover or from the menu of its notification area icon, and on Linux
-    // it quits with its window.
+    // Ctrl+Q quits an app on Linux, and Cmd+Q on macOS, which also gives it a menu bar. On
+    // Windows the app quits from its popover or from the menu of its notification area icon.
+    #[cfg(target_os = "linux")]
+    cx.bind_keys([KeyBinding::new("ctrl-q", Quit, None)]);
     #[cfg(target_os = "macos")]
     {
         cx.bind_keys([KeyBinding::new("cmd-q", Quit, None)]);

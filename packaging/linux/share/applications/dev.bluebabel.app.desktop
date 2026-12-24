@@ -4,4 +4,5 @@ Name=BlueBabel
 Exec=bluebabel-app
 Icon=dev.bluebabel.app
 Categories=AudioVideo;Audio;
+SingleMainWindow=true
 StartupWMClass=dev.bluebabel.app
